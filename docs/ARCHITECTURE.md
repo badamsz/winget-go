@@ -26,7 +26,7 @@ flowchart TD
     B -- native --> N{winget.exe found?}
     N -- yes --> X[exec winget.exe args]
     N -- no --> E[error]
-    B -- auto/unset --> G{winget-go-only flag?<br/>--github, --exclude, --old-versions, --migrate ...}
+    B -- auto/unset --> G{winget-go-only command or flag?<br/>lookup, --github, --exclude, --old-versions, --migrate ...}
     G -- yes --> P
     G -- no --> XC{exclusions configured and<br/>upgrade / import / list --upgrade-available?}
     XC -- yes --> P
@@ -43,6 +43,7 @@ flowchart TD
 * Native winget discovery ([`platform.FindNativeWinget`](../internal/platform/platform_windows.go)) checks `PATH`, the App Execution Alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`, then, **only when running as `SYSTEM`**, `%ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_*`. Any other account gets "Access is denied" executing from there. That includes an elevated admin for whom App Installer was never registered: such an account has no alias and uses the portable backend. If native winget is found but fails to start, `main` warns (naming the path and the OS reason, and suggesting `WINGET_GO_BACKEND=portable`) and falls back to the portable backend. It never returns its own executable, so it is safe to install winget-go as `winget.exe`.
 * Env files (§8) are loaded **before** the decision, because they may set `WINGET_GO_BACKEND` or exclusions.
 * Native winget has no exclusion support. When exclusions are configured, commands that honour them run on the portable backend in auto mode. An explicit `--backend native` gets a warning that the exclusions are ignored.
+* `lookup` exists only in winget-go (`goOnlyCommands`), so it always runs on the portable backend.
 * Native winget treats `*` in a query literally, so an `uninstall`/`remove`/`rm` or `upgrade`/`update` whose positional query or flag value contains `*`, `?` or `[` runs on the portable backend in auto mode. An explicit `--backend native` gets a warning.
 * `WINGET_GO_DEBUG=1` prints the decision; `winget-go --info` (portable backend) shows it too.
 
@@ -53,7 +54,7 @@ flowchart TD
 | `cmd/winget-go` | Entry point: backend decision, passthrough, signal handling, exit codes. |
 | `internal/backend` | `auto` / `native` / `portable` resolution and native passthrough. |
 | `internal/cli` | Cobra command tree that mirrors winget's commands and flags (`-h` = `--silent`, so help is `--help`). Renders winget-style tables. |
-| `internal/engine` | The portable backend's operations: resolve, plan, download, install, upgrade, uninstall (including old-version cleanup planning), export/import. Coordinates every package below. |
+| `internal/engine` | The portable backend's operations: resolve, plan, download, install, upgrade, uninstall (including old-version cleanup planning), export/import, and `lookup` of application names. Coordinates every package below. |
 | `internal/source` | Pre-indexed source v2: index download/extract, SQLite queries, version data, manifest fetch and verification, ARP name normalization. |
 | `internal/mszyml` | Decoder for `.mszyml` (Windows Compression API buffer with MSZIP blocks). |
 | `internal/manifest` | Merged-manifest model, root-to-installer default merging, localization overlay. |
@@ -195,6 +196,17 @@ Enabled with `--github` on `install`, `upgrade`, `download`, `show`, `list` and 
 
 `show --github` prints the latest release tag, date, URL and notes.
 
+## 7a. Looking up applications by name (`lookup`)
+
+`winget-go lookup` serves tools on other platforms, such as Mac Update Manager, that know an application by name and want its winget package, publisher, homepage or GitHub repository. It prints JSON only.
+
+* **Input**: names as arguments (with an optional `--publisher`), or `--input FILE` (`-` for stdin) holding `[{"key", "name", "publisher"}]`. `key` is echoed back so callers can pair results with their apps.
+* **Matching** (`engine.LookupApps`, logic in `lookupApps` over the small `appIndex` interface so it is tested offline): first packages whose name equals the application name ignoring case (`matchedBy: "name"`), then `Source.ByNormalizedName` with the publisher as a tie-breaker (`matchedBy: "normalizedName"`). Duplicates are dropped and at most `--limit` (default 3) matches are kept per name, in query order. A name with no match gets an empty list.
+* **`--details`**: reads each match's latest manifest (eight at a time) for the en-US publisher, publisher URL, homepage and release-notes URL, and the manifest's version. The GitHub repository comes from the first installer URL that `github.ParseReleaseURL` recognises (with the tag prefix before the version, e.g. `desktop-v`), else from a github.com homepage, release-notes or publisher URL. A manifest that cannot be fetched leaves the match without details.
+* Versions are Windows versions. Callers on other platforms should treat them as hints, not as the version of their platform's build.
+
+Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "matchedBy", "publisher", "publisherUrl", "homepage", "releaseNotesUrl", "githubRepository", "githubTagPrefix"}]}]}` (empty fields omitted).
+
 ## 8. Settings files and exclusion lists
 
 ### `winget-go.env`
@@ -225,6 +237,7 @@ Enabled with `--github` on `install`, `upgrade`, `download`, `show`, `list` and 
 |---|---|---|---|
 | All winget commands | native passthrough | – | – |
 | search / show / hash / source | ✓ | ✓ | ✓ |
+| lookup (winget-go only) | ✓ | ✓ | ✓ |
 | download | ✓ | ✓ | ✓ (assumes x64 target unless `-a`) |
 | install / upgrade / uninstall / import | ✓ | ✓ | ✗ (`ErrUnsupported`) |
 | list / export | ✓ | ✓ (ARP + records) | records only (empty) |

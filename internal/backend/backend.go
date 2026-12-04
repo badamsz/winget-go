@@ -25,6 +25,10 @@ const (
 // portable backend in auto mode.
 var goOnlyFlags = []string{"--github", "--exclude", "--exclude-file", "--no-exclude", "--old-versions", "--keep", "--dry-run", "--migrate"}
 
+// goOnlyCommands only exist in winget-go and always run on the portable
+// backend.
+var goOnlyCommands = []string{"lookup"}
+
 // Commands that honour exclusion lists run on the portable backend in
 // auto mode when exclusions are configured, because native winget knows
 // nothing about them.
@@ -158,6 +162,12 @@ func Decide(args []string, find func() string, h Hints) (*Decision, error) {
 	case Auto:
 	default:
 		return nil, fmt.Errorf("unknown backend %q (use auto, native or portable)", want)
+	}
+	for _, c := range goOnlyCommands {
+		if Command(rest) == c {
+			d.Kind, d.Reason = Portable, "`"+c+"` is a winget-go command"
+			return d, nil
+		}
 	}
 	for _, a := range rest {
 		for _, f := range goOnlyFlags {

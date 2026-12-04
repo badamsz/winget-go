@@ -5,6 +5,16 @@ All notable changes to winget-go are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the
 section for each tag as its GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- `lookup`: find packages for application names and print JSON, optionally
+  with each match's publisher, homepage, release notes and GitHub repository
+  (`--details`). Names come from arguments or a JSON file (`--input`). For
+  tools on other platforms, such as Mac Update Manager. Always runs on the
+  Go implementation.
+
 ## [1.0.0] - 2026-11-20
 
 First stable release. winget-go is a single static binary that speaks
