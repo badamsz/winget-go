@@ -48,6 +48,17 @@ Unlike winget, `-h` means `--silent`, so use `--help` for help.
 
 You can also set the backend with `WINGET_GO_BACKEND`. `WINGET_GO_DEBUG=1` prints which backend was chosen. Passing `--github` selects the Go implementation automatically.
 
+### Looking up applications by name
+
+`lookup` finds the winget package for an application you know by name and prints JSON. Tools on other platforms use it, for example Mac Update Manager to find the publisher, homepage and GitHub repository of a Mac app:
+
+```sh
+winget-go lookup MakeMKV VeraCrypt --details
+winget-go lookup --input apps.json --details      # [{"key": "...", "name": "...", "publisher": "..."}]
+```
+
+Versions in the output are the Windows package versions. `lookup` is a winget-go command, so it always uses the Go implementation.
+
 ### GitHub releases
 
 ```sh
