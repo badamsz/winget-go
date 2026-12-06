@@ -9,6 +9,16 @@ section for each tag as its GitHub release notes.
 
 ### Added
 
+- Windows installer, `winget-go-setup-<version>-windows-<arch>.exe`. It
+  installs per user or machine-wide, adds winget-go to `PATH`, registers it
+  in Apps & Features and can add a `winget.exe` alias (`--alias`). Settings
+  come from `--env-file`, a `winget-go.env` next to the installer, or flags
+  (`--backend`, `--exclude`, `--wau`, `--set KEY=VALUE`, …), and are
+  validated before anything changes. Machine-wide folders are restricted to
+  administrators.
+- `WINGET_GO_WAU`: read [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate)'s
+  exclusions (GPO blacklist, `excluded_apps.txt` or
+  `config\default_excluded_apps.txt`, in WAU's order) into the exclusion list.
 - `lookup`: find packages for application names and print JSON, optionally
   with each match's publisher, homepage, release notes and GitHub repository
   (`--details`). Names come from arguments or a JSON file (`--input`). For
@@ -69,4 +79,5 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/badamsz/winget-go/releases/tag/v1.0.0

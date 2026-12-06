@@ -102,6 +102,12 @@ var (
 	procShellExecuteEx = shell32.NewProc("ShellExecuteExW")
 	user32             = windows.NewLazySystemDLL("user32.dll")
 	procSendMsgTimeout = user32.NewProc("SendMessageTimeoutW")
+
+	kernel32               = windows.NewLazySystemDLL("kernel32.dll")
+	procGetConsoleProcList = kernel32.NewProc("GetConsoleProcessList")
+
+	advapi32           = windows.NewLazySystemDLL("advapi32.dll")
+	procRegDeleteKeyEx = advapi32.NewProc("RegDeleteKeyExW")
 )
 
 func runElevated(exe, args string) (int64, error) {
@@ -196,8 +202,50 @@ func ReadARP() ([]ARPEntry, error) {
 // AddToUserPath appends dir to the user's PATH (HKCU\Environment) if it
 // is not already present and notifies running programs. It returns true
 // when PATH was changed.
-func AddToUserPath(dir string) (bool, error) {
-	k, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QUERY_VALUE|registry.SET_VALUE)
+func AddToUserPath(dir string) (bool, error) { return AddToPath(dir, false) }
+
+const machineEnvKey = `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`
+
+// AddToPath appends dir to the user's PATH (HKCU\Environment) or, with
+// machine set, the system PATH, unless it is already there. Running
+// programs are notified. It returns true when PATH was changed.
+func AddToPath(dir string, machine bool) (bool, error) {
+	return editPath(machine, func(parts []string) ([]string, bool) {
+		for _, p := range parts {
+			if samePathEntry(p, dir) {
+				return parts, false
+			}
+		}
+		return append(parts, dir), true
+	})
+}
+
+// RemoveFromPath drops every occurrence of dir from the user's or the
+// system PATH. It returns true when PATH was changed.
+func RemoveFromPath(dir string, machine bool) (bool, error) {
+	return editPath(machine, func(parts []string) ([]string, bool) {
+		out := parts[:0:0]
+		for _, p := range parts {
+			if !samePathEntry(p, dir) {
+				out = append(out, p)
+			}
+		}
+		return out, len(out) != len(parts)
+	})
+}
+
+func samePathEntry(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(a, `\`), strings.TrimRight(b, `\`))
+}
+
+// editPath rewrites the Path value, keeping its registry type (REG_SZ or
+// REG_EXPAND_SZ) so %VAR% references in other entries keep working.
+func editPath(machine bool, edit func([]string) ([]string, bool)) (bool, error) {
+	root, path := registry.CURRENT_USER, "Environment"
+	if machine {
+		root, path = registry.LOCAL_MACHINE, machineEnvKey
+	}
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return false, err
 	}
@@ -206,15 +254,17 @@ func AddToUserPath(dir string) (bool, error) {
 	if err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return false, err
 	}
-	for _, p := range filepath.SplitList(cur) {
-		if strings.EqualFold(strings.TrimRight(p, `\`), strings.TrimRight(dir, `\`)) {
-			return false, nil
+	var parts []string
+	for _, p := range strings.Split(cur, ";") {
+		if p != "" {
+			parts = append(parts, p)
 		}
 	}
-	next := dir
-	if cur != "" {
-		next = strings.TrimRight(cur, ";") + ";" + dir
+	parts, changed := edit(parts)
+	if !changed {
+		return false, nil
 	}
+	next := strings.Join(parts, ";")
 	if typ == registry.SZ {
 		err = k.SetStringValue("Path", next)
 	} else {
@@ -228,6 +278,79 @@ func AddToUserPath(dir string) (bool, error) {
 	var res uintptr
 	procSendMsgTimeout.Call(hwndBroadcast, wmSettingChange, 0, uintptr(unsafe.Pointer(env)), smtoAbortIfHung, 5000, uintptr(unsafe.Pointer(&res)))
 	return true, nil
+}
+
+// uninstallRoot is the Uninstall key for a scope. Machine entries go to
+// the 64-bit view, so 32- and 64-bit builds register the same key.
+func uninstallRoot(machine bool) (registry.Key, uint32) {
+	if machine {
+		return registry.LOCAL_MACHINE, registry.WOW64_64KEY
+	}
+	return registry.CURRENT_USER, 0
+}
+
+// WriteUninstallEntry creates or replaces an Apps & Features entry named
+// keyName under the user's or the machine's Uninstall key.
+func WriteUninstallEntry(machine bool, keyName string, e UninstallEntry) error {
+	root, view := uninstallRoot(machine)
+	k, _, err := registry.CreateKey(root, uninstallKey+`\`+keyName, registry.SET_VALUE|view)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	for name, v := range map[string]string{
+		"DisplayName": e.DisplayName, "DisplayVersion": e.DisplayVersion,
+		"Publisher": e.Publisher, "InstallLocation": e.InstallLocation,
+		"DisplayIcon": e.DisplayIcon, "UninstallString": e.UninstallString,
+		"QuietUninstallString": e.QuietUninstallString, "URLInfoAbout": e.URLInfoAbout,
+	} {
+		if v == "" {
+			continue
+		}
+		if err := k.SetStringValue(name, v); err != nil {
+			return err
+		}
+	}
+	for name, v := range map[string]uint32{"NoModify": 1, "NoRepair": 1, "EstimatedSize": e.EstimatedSizeKB} {
+		if err := k.SetDWordValue(name, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteUninstallEntry removes an Apps & Features entry; a missing entry
+// is not an error.
+func DeleteUninstallEntry(machine bool, keyName string) error {
+	root, view := uninstallRoot(machine)
+	p, err := windows.UTF16PtrFromString(uninstallKey + `\` + keyName)
+	if err != nil {
+		return err
+	}
+	// registry.DeleteKey has no view parameter; RegDeleteKeyExW does.
+	r, _, _ := procRegDeleteKeyEx.Call(uintptr(root), uintptr(unsafe.Pointer(p)), uintptr(view), 0)
+	if r == 0 || syscall.Errno(r) == syscall.ERROR_FILE_NOT_FOUND {
+		return nil
+	}
+	return syscall.Errno(r)
+}
+
+// DeleteOnReboot asks Windows to delete a file at the next restart. It
+// needs administrator rights.
+func DeleteOnReboot(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+}
+
+// OwnsConsole reports whether this process is alone on its console,
+// i.e. it was started from Explorer rather than from a terminal.
+func OwnsConsole() bool {
+	var ids [2]uint32
+	n, _, _ := procGetConsoleProcList.Call(uintptr(unsafe.Pointer(&ids[0])), 2)
+	return n == 1
 }
 
 // FindNativeWinget locates winget.exe: on PATH, via the App Execution
@@ -256,8 +379,17 @@ func FindNativeWinget() string {
 		sort.Sort(sort.Reverse(sort.StringSlice(matches))) // newest version first
 		cands = append(cands, matches...)
 	}
+	selfInfo, _ := os.Stat(self)
 	for _, c := range cands {
 		if self != "" && strings.EqualFold(filepath.Clean(c), filepath.Clean(self)) {
+			continue
+		}
+		// The installer's winget.exe alias is a hard link to winget-go
+		// (or a copy next to it); passing through to it would loop back.
+		if self != "" && strings.EqualFold(filepath.Dir(filepath.Clean(c)), filepath.Dir(filepath.Clean(self))) {
+			continue
+		}
+		if fi, err := os.Stat(c); err == nil && selfInfo != nil && os.SameFile(fi, selfInfo) {
 			continue
 		}
 		// App execution aliases are zero-byte reparse points; Lstat
@@ -409,4 +541,70 @@ catch { [Console]::Out.WriteLine(('0x{0:X8}' -f $_.Exception.HResult)); [Console
 		return nil
 	}
 	return me
+}
+
+// MachineRegistryStrings returns the string values of an HKLM key (64-bit
+// view), in registry order. exists is false when the key is missing.
+func MachineRegistryStrings(path string) (values []string, exists bool, err error) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer k.Close()
+	names, err := k.ReadValueNames(-1)
+	if err != nil {
+		return nil, true, err
+	}
+	for _, n := range names {
+		if s, _, err := k.GetStringValue(n); err == nil {
+			values = append(values, s)
+		}
+	}
+	return values, true, nil
+}
+
+// MachineRegistryString reads one string value from an HKLM key, trying
+// the 64-bit view and then the 32-bit (WOW6432Node) view.
+func MachineRegistryString(path, name string) string {
+	for _, view := range []uint32{registry.WOW64_64KEY, registry.WOW64_32KEY} {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|view)
+		if err != nil {
+			continue
+		}
+		s, _, err := k.GetStringValue(name)
+		k.Close()
+		if err == nil && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// adminOnlySDDL: owned by Administrators, not inheriting from the
+// parent; SYSTEM and Administrators get full control, Users read and
+// execute. Applied to machine-wide folders that are on the system PATH
+// or hold machine settings, so a standard user cannot swap files there.
+const adminOnlySDDL = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
+
+// RestrictToAdmins replaces a folder's permissions with adminOnlySDDL.
+// Existing files inside inherit the new permissions.
+func RestrictToAdmins(dir string) error {
+	sd, err := windows.SecurityDescriptorFromString(adminOnlySDDL)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
 }

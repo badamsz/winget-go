@@ -35,6 +35,19 @@ type ARPEntry struct {
 	Scope                string // user | machine
 }
 
+// UninstallEntry is what an installer registers in Apps & Features.
+type UninstallEntry struct {
+	DisplayName          string
+	DisplayVersion       string
+	Publisher            string
+	InstallLocation      string
+	DisplayIcon          string
+	UninstallString      string
+	QuietUninstallString string
+	URLInfoAbout         string
+	EstimatedSizeKB      uint32
+}
+
 // LegacyARPKey converts a key written by earlier winget-go builds
 // (HKLM\…, HKLM32\…, HKCU\…) to the current format. Other keys are
 // returned unchanged.

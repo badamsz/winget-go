@@ -3,6 +3,9 @@
 // the native client; elsewhere (Windows Server/LTSC/Sandbox without App
 // Installer, SYSTEM contexts, or macOS/Linux) it uses its own pure-Go
 // implementation of the winget community source.
+//
+// Named winget-go-setup*.exe, the same binary is the Windows installer
+// (see internal/setup).
 package main
 
 import (
@@ -18,6 +21,7 @@ import (
 	"winget-go/internal/config"
 	"winget-go/internal/exclude"
 	"winget-go/internal/platform"
+	"winget-go/internal/setup"
 )
 
 func main() {
@@ -25,6 +29,10 @@ func main() {
 }
 
 func run() int {
+	// The same binary is the installer when named winget-go-setup*.exe.
+	if setup.IsSetupName(os.Args[0]) || setup.IsSetupName(executable()) {
+		return setup.Main(os.Args[1:])
+	}
 	// Env files may set WINGET_GO_BACKEND, so load them before deciding.
 	envFiles, err := config.LoadEnvFiles()
 	if err != nil {
@@ -80,4 +88,9 @@ func unwrapExecError(err error) error {
 		return pe.Err
 	}
 	return err
+}
+
+func executable() string {
+	exe, _ := os.Executable()
+	return exe
 }

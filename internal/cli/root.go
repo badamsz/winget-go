@@ -85,6 +85,9 @@ func NewRoot(o Options) *cobra.Command {
 					for _, p := range l.Patterns() {
 						fmt.Fprintf(o.Stdout, "  %s\n", p)
 					}
+					for _, w := range l.Warnings() {
+						fmt.Fprintf(o.Stdout, "  warning: %s\n", w)
+					}
 				}
 				return nil
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -173,7 +174,7 @@ Quote the pattern so your shell doesn't expand it.`,
 			}
 			defer e.Close()
 			e.GitHub = f.github
-			if e.Exclusions, err = ex.load(); err != nil {
+			if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 				return err
 			}
 			ups, err := e.Upgrades(ctx, includeUnknown)
@@ -345,7 +346,7 @@ is considered (honouring the exclusion list). Use --dry-run to preview.`,
 			if wildcard {
 				// A pattern can sweep up more than intended, so it honours
 				// the exclusion list like --old-versions does.
-				if e.Exclusions, err = ex.load(); err != nil {
+				if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 					return err
 				}
 				var excluded int
@@ -412,7 +413,7 @@ func uninstallOldVersions(cmd *cobra.Command, o Options, q *queryFlags, ex *excl
 		return err
 	}
 	defer e.Close()
-	if e.Exclusions, err = ex.load(); err != nil {
+	if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 		return err
 	}
 	var items []*installed.Item
@@ -598,7 +599,7 @@ func importCmd(o Options) *cobra.Command {
 			}
 			defer e.Close()
 			e.GitHub = f.github
-			if e.Exclusions, err = ex.load(); err != nil {
+			if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 				return err
 			}
 			var failed []string
@@ -663,8 +664,12 @@ func (x *excludeFlags) register(cmd *cobra.Command) {
 	f.BoolVar(&x.disable, "no-exclude", false, "Ignore all exclusion lists (env, env files and flags) for this run")
 }
 
-func (x *excludeFlags) load() (*exclude.List, error) {
-	return exclude.Load(exclude.Options{Patterns: x.patterns, Files: x.files, Disable: x.disable})
+func (x *excludeFlags) load(stderr io.Writer) (*exclude.List, error) {
+	l, err := exclude.Load(exclude.Options{Patterns: x.patterns, Files: x.files, Disable: x.disable})
+	for _, w := range l.Warnings() {
+		fmt.Fprintln(stderr, "warning:", w)
+	}
+	return l, err
 }
 
 // splitExcluded separates upgrades blocked by the exclusion list.

@@ -235,7 +235,7 @@ func listCmd(o Options) *cobra.Command {
 			}
 			defer e.Close()
 			e.GitHub = gh
-			if e.Exclusions, err = ex.load(); err != nil {
+			if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 				return err
 			}
 			// Always compute availability so the Available column is filled.

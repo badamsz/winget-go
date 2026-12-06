@@ -51,7 +51,7 @@ flowchart TD
 
 | Package | Responsibility |
 |---|---|
-| `cmd/winget-go` | Entry point: backend decision, passthrough, signal handling, exit codes. |
+| `cmd/winget-go` | Entry point: installer dispatch (a `winget-go-setup*` file name runs `setup.Main`), backend decision, passthrough, signal handling, exit codes. |
 | `internal/backend` | `auto` / `native` / `portable` resolution and native passthrough. |
 | `internal/cli` | Cobra command tree that mirrors winget's commands and flags (`-h` = `--silent`, so help is `--help`). Renders winget-style tables. |
 | `internal/engine` | The portable backend's operations: resolve, plan, download, install, upgrade, uninstall (including old-version cleanup planning), export/import, and `lookup` of application names. Coordinates every package below. |
@@ -61,13 +61,14 @@ flowchart TD
 | `internal/installer` | Installer selection, default switches per technology, argument building, exit codes, execution, portable/zip installs, uninstall command parsing. |
 | `internal/installed` | winget-go install records (`installed.json`), ARP snapshots/diffs, correlation of installed apps to packages. |
 | `internal/github` | GitHub Releases lookup, asset matching, digest-based hashes, response cache. |
-| `internal/platform` | OS boundary: process launch + UAC elevation (`ShellExecuteExW runas`), ARP registry enumeration, MSIX enumeration/removal (Windows PowerShell `Get-AppxPackage` / `Remove-AppxPackage`, manifest display names via `SHLoadIndirectString`), user `PATH` edits, native winget discovery. Off Windows, these are stubs. |
+| `internal/platform` | OS boundary: process launch + UAC elevation (`ShellExecuteExW runas`), ARP registry enumeration, MSIX enumeration/removal (Windows PowerShell `Get-AppxPackage` / `Remove-AppxPackage`, manifest display names via `SHLoadIndirectString`), user and system `PATH` edits, Apps & Features entries, admin-only folder ACLs, delete-on-reboot, native winget discovery, HKLM string reads (`MachineRegistryStrings`, `MachineRegistryString`). Off Windows, these are stubs. |
 | `internal/httpx` | Shared HTTP client, User-Agent, streaming download with progress and SHA-256. |
 | `internal/config` | On-disk locations, `sources.json`, environment settings, `winget-go.env` discovery/parsing, version string. |
-| `internal/exclude` | Exclusion lists: pattern parsing (globs on Id, `name:` globs on display name), loading from env/env files/flags/list files, matching. |
+| `internal/setup` | The Windows installer (`winget-go-setup`, §9): scope layouts, file install/removal, settings-file merge and validation, PATH and Apps & Features registration through a `System` interface. |
+| `internal/exclude` | Exclusion lists: pattern parsing (globs on Id, `name:` globs on display name), loading from env/env files/flags/list files and Winget-AutoUpdate's list (`wau.go`), matching. |
 | `internal/version` | winget-compatible version comparison and version-line prefixes (`Prefix`). |
 
-Dependency direction: `cli → engine → {source, installer, installed, github, exclude} → {manifest, platform, httpx, config, version, mszyml}`. `platform` imports nothing internal, which keeps the OS-specific surface small.
+Dependency direction: `setup → {config, exclude, platform}`; `cli → engine → {source, installer, installed, github, exclude} → {manifest, platform, httpx, config, version, mszyml}`. `platform` imports nothing internal, which keeps the OS-specific surface small.
 
 ## 4. The winget community source (format v2)
 
@@ -225,11 +226,22 @@ Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "m
 
 ### Exclusions
 
-`exclude.Load` builds a `*exclude.List` from `WINGET_GO_EXCLUDE` (environment + files), the plain-text lists named by `WINGET_GO_EXCLUDE_FILE`, `--exclude` (repeatable, comma-separated) and `--exclude-file`. `--no-exclude` yields an empty list.
+`exclude.Load` builds a `*exclude.List` from `WINGET_GO_EXCLUDE` (environment + files), the plain-text lists named by `WINGET_GO_EXCLUDE_FILE`, Winget-AutoUpdate's list when `WINGET_GO_WAU` is set (below), `--exclude` (repeatable, comma-separated) and `--exclude-file`. `--no-exclude` yields an empty list.
 
 * Patterns are `path.Match` globs, lowercased on both sides, matched against the package Id. The `name:` prefix matches the display name instead. Lists split on `,` `;` and newlines, and `#` starts a comment. Invalid patterns are errors, never silently ignored.
 * They apply to `upgrade` (the table, `--all`, and a named package, which errors with a `--no-exclude` hint), to `list` (the Available column shows `(excluded)`, and `--upgrade-available` hides excluded rows), to `import` (excluded entries are skipped) to `uninstall --old-versions` (excluded products are never removed) and to wildcard `uninstall` queries (excluded entries are skipped). They do not block an explicit `install` or an `uninstall` by plain name or Id.
-* `winget-go --info` lists the env files searched, whether each was loaded, and the active patterns with their origin.
+* `winget-go --info` lists the env files searched, whether each was loaded, the active patterns with their origin, and any warnings (`List.Warnings`).
+
+### Winget-AutoUpdate (WAU) exclusions
+
+[Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate) keeps its own list of apps it must not upgrade. `WINGET_GO_WAU` (a scalar setting, off by default) adds that list to the exclusion list, so winget-go and WAU skip the same apps:
+
+* `1`/`true`/`yes`/`on`/`auto`: locate WAU. The install folder is `InstallLocation` under `HKLM\SOFTWARE\Romanitho\Winget-AutoUpdate` (64-bit, then 32-bit view), falling back to `%ProgramFiles%\Winget-AutoUpdate`.
+* A directory: use it as the WAU folder, e.g. a `WAU_ListPath` share.
+* A file: use exactly that list.
+* `0`/`false`/`no`/`off`/empty: off.
+
+For the auto and directory forms, the first source that exists wins, as in WAU's `Get-ExcludedApps`. The order is the GPO values under `HKLM\SOFTWARE\Policies\Romanitho\Winget-AutoUpdate\BlackList` (an empty key still wins), then `<dir>\excluded_apps.txt` (where WAU also syncs a `WAU_ListPath` list), then `<dir>\config\default_excluded_apps.txt`. Entries are one Id per line, matched like WAU's PowerShell `-like`. That is the same glob matching as other patterns, but always against the Id, never with `name:`. Empty lines and `#` lines are skipped. WAU's whitelist mode (`WAU_UseWhiteList`, `included_apps.txt`) is not read. If WAU is not found in auto mode, or the folder has no list, `List.Warnings` reports it and the run continues. A missing explicit path is an error. `WINGET_GO_WAU` counts as configured exclusions for backend selection (§2), and `--no-exclude` drops these entries too. The registry reads go through `platform`, and tests replace them through the `wauGPO`/`wauInstallPath` hooks.
 
 ## 9. Platform support
 
@@ -243,6 +255,25 @@ Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "m
 | list / export | ✓ | ✓ (ARP + records) | records only (empty) |
 | configure, pin, repair, settings, features, validate | native only | ✗ | ✗ |
 
+### Windows installer (`winget-go-setup`)
+
+There is no MSI. The installer is winget-go itself: `main` hands off to `setup.Main` when the executable's name starts with `winget-go-setup` (`setup.IsSetupName`, which checks both argv[0] and `os.Executable`). A release therefore only ships a renamed copy, `winget-go-setup-<tag>-windows-<arch>.exe`, and the installer is always the binary it installs.
+
+| | `--scope user` (default when not elevated) | `--scope machine` (default when elevated; needs admin) |
+|---|---|---|
+| Install folder (`--dir` overrides) | `%LOCALAPPDATA%\Programs\winget-go` | `%ProgramFiles%\winget-go`, admin-only ACL (§11) |
+| `PATH` (`--no-path` skips) | user (`HKCU\Environment`) | system (`HKLM\…\Session Manager\Environment`) |
+| Settings file | `%APPDATA%\winget-go\winget-go.env` | `%ProgramData%\winget-go\winget-go.env`, admin-only ACL |
+| Apps & Features | `HKCU\…\Uninstall\winget-go` | `HKLM\…\Uninstall\winget-go` (64-bit view) |
+
+* **Files**: `winget-go.exe`, plus `winget-go-setup.exe` (the uninstaller) and, with `--alias`, `winget.exe`. The last two are hard links to `winget-go.exe`, falling back to copies. Re-running without `--alias` removes an earlier alias. Windows will not delete a running executable but will rename one, so `removeFile` moves a file in use to `%TEMP%` (or, across volumes, next to itself as `*.old-N`) and schedules deletion at the next restart.
+* **Alias**: `winget` then resolves to winget-go. On the system `PATH` it comes before the user's App Execution Alias, and winget-go passes commands on to native winget when that exists. `FindNativeWinget` skips candidates in its own folder and hard links to itself, so the alias is never mistaken for native winget.
+* **Settings** (`planEnv`): `--env-file`, or a `winget-go.env` next to the installer (not inside an install folder; `--no-env-file` ignores it), is copied **verbatim** when no settings flags are given. Settings flags (`--backend`, `--exclude`, `--exclude-file`, `--wau`, `--github`, `--locale`, `--autoupdate-minutes`, `--set KEY=VALUE`) are applied on top of the supplied file or, if none, the installed file. The result is re-rendered with comments dropped and every value double-quoted, and an empty value removes a key. Duplicate keys fold the way winget-go reads them: the first scalar wins and list values merge. Without a file or flags, the installed settings file is kept. The previous file is saved as `.bak`. Everything is validated before anything is written: only allowed keys, a valid backend, non-negative minutes and valid exclusion patterns, and no `WINGET_GO_ENV_FILE`.
+* **Apps & Features**: `DisplayName`/`DisplayVersion`/`InstallLocation`/`EstimatedSize`. `UninstallString` and `QuietUninstallString` (with `--silent`) run `winget-go-setup.exe uninstall --scope <scope> --dir "<dir>"`.
+* **Uninstall** removes only winget-go's own files, the folder if it is then empty, the `PATH` entry and the Apps & Features entry. The settings file is kept unless `--purge` is given. The cache, install records and packages installed with winget-go are left alone.
+* **UX**: `--dry-run` prints the plan and the settings file it would write. `--silent` prints only errors. When the process owns its console (double-clicked from Explorer, `platform.OwnsConsole`), it waits for Enter before exiting. Off Windows only `--dry-run` works.
+* Tests use a fake `System` over temp folders. CI's `setup-smoke` job installs, uses and uninstalls the real thing on Windows (§13).
+
 ## 10. Files on disk
 
 `WINGET_GO_HOME`, if set, relocates everything to `<home>/{cache,config,data}`.
@@ -252,6 +283,7 @@ Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "m
 | Source index, version data, manifests, GitHub cache, cached installers | `os.UserCacheDir()/winget-go` (`%LOCALAPPDATA%\winget-go` on Windows) |
 | `sources.json`, `winget-go.env` (user) | `os.UserConfigDir()/winget-go` (`%APPDATA%\winget-go`) |
 | `winget-go.env` (machine) | `%ProgramData%\winget-go` or `/etc/winget-go`; also next to the executable |
+| `winget-go.exe` installed by `winget-go-setup` | `%LOCALAPPDATA%\Programs\winget-go` (user) or `%ProgramFiles%\winget-go` (machine); see §9 |
 | `installed.json`, `Packages\`, `Links\`, `logs\` | `%LOCALAPPDATA%\winget-go`; `$XDG_DATA_HOME/winget-go` or `~/.local/share/winget-go` elsewhere |
 
 ## 11. Security model
@@ -260,8 +292,9 @@ Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "m
 * Installers are always SHA-256-verified. A mismatch deletes the file and fails unless `--ignore-security-hash` is passed.
 * Archive extraction rejects paths that escape the target directory.
 * Package ids and cache file names are sanitized before use in paths.
-* Native passthrough excludes winget-go's own executable to prevent recursion.
+* Native passthrough excludes winget-go's own executable to prevent recursion. It also skips a `winget.exe` next to it or hard-linked to it (the installer's alias).
 * Env files can only set winget-go's own settings and GitHub tokens, and no setting turns off hash verification. `--ignore-security-hash` is a flag only.
+* A machine-scope install sets an admin-only ACL on the install folder (which is on the system `PATH`) and on `%ProgramData%\winget-go`: SYSTEM and Administrators get full control, Users read and execute, and the folder no longer inherits from its parent (`platform.RestrictToAdmins`). Otherwise a standard user could replace the binary that admins and SYSTEM run, or plant machine-wide settings. `%ProgramData%` lets users create folders, and a custom `--dir` under `C:\` inherits a "Users may modify" permission.
 
 ## 12. Known gaps vs. winget
 
@@ -274,8 +307,8 @@ Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "m
 ## 13. Build, test, CI and dependency updates
 
 * `go test ./...` runs offline. `internal/source` serves a synthetic v2 source (SQLite index in an MSIX, MSZIP version data, manifest) from `httptest`, and `internal/github` mocks the API.
-* **CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): gofmt, `go vet` for the host and for `GOOS=windows`, and `go test -race` on Ubuntu, Windows and macOS. It then cross-compiles windows/{amd64,arm64,386}, linux/{amd64,arm64} and darwin/{amd64,arm64} and uploads the binaries as artifacts.
-* **Release** ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a `v*` tag builds every target with `-X winget-go/internal/config.Version=<tag>`, packages zips/tarballs (binary, README, CHANGELOG, LICENSE, `winget-go.env.example`) with `SHA256SUMS`, and creates a GitHub release. The notes are the tag's `## [x.y.z]` section of [`CHANGELOG.md`](../CHANGELOG.md); the job fails if that section is missing, so add the section before tagging.
+* **CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): gofmt, `go vet` for the host and for `GOOS=windows`, and `go test -race` on Ubuntu, Windows and macOS. A `setup-smoke` job on Windows builds the installer and runs it for real. In user scope it checks the files, the sibling env file, the user `PATH`, that the installed settings take effect through the `winget.exe` alias, and that the Apps & Features `QuietUninstallString` removes everything but the settings. In machine scope it checks the admin-only ACL and the system `PATH`. It then cross-compiles windows/{amd64,arm64,386}, linux/{amd64,arm64} and darwin/{amd64,arm64} and uploads the binaries as artifacts.
+* **Release** ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a `v*` tag builds every target with `-X winget-go/internal/config.Version=<tag>`, packages zips/tarballs (binary, README, CHANGELOG, LICENSE, `winget-go.env.example`) plus `winget-go-setup-<tag>-windows-<arch>.exe` installers (the same binary, renamed) with `SHA256SUMS`, and creates a GitHub release. The notes are the tag's `## [x.y.z]` section of [`CHANGELOG.md`](../CHANGELOG.md); the job fails if that section is missing, so add the section before tagging.
 * `internal/exclude` tests that the shipped `winget-go.env.example` parses and that its patterns are valid.
 * **Renovate** ([`renovate.json`](../renovate.json)): weekly grouped PRs for Go modules (with `go mod tidy`), the Go toolchain directive and GitHub Actions (pinned to digests). Vulnerability alerts are raised immediately. The Renovate GitHub App must be installed on the repository.
 
@@ -286,5 +319,5 @@ Update this file in the same change when you:
 * add or remove a package or command, or change the backend decision rules (§2, §3);
 * change how sources, version data or manifests are fetched, cached or verified (§4, §11);
 * change installer selection, arguments, execution, elevation or state (§5, §6);
-* change GitHub integration behaviour (§7), env-file or exclusion behaviour (§8; also update `winget-go.env.example`), platform support (§9), file locations (§10), or CI/Renovate (§13);
+* change GitHub integration behaviour (§7), env-file or exclusion behaviour (§8; also update `winget-go.env.example`), platform support or the Windows installer (§9), file locations (§10), or CI/Renovate (§13);
 * close or open a gap relative to winget (§12).

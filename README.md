@@ -11,7 +11,29 @@ It ships as a single static binary with no runtime dependencies.
 
 ## Install
 
-Download a binary from the [releases](../../releases) page, or build it:
+### Windows installer
+
+Download `winget-go-setup-<version>-windows-<arch>.exe` from the [releases](../../releases) page and run it. It installs winget-go and adds it to `PATH`, and it registers winget-go in Apps & Features so you can uninstall it there. Run it from a normal prompt for a per-user install, or from an elevated one (or as SYSTEM, e.g. from Intune) for a machine-wide install:
+
+```powershell
+winget-go-setup.exe                                  # per user: %LOCALAPPDATA%\Programs\winget-go
+winget-go-setup.exe --scope machine --alias          # machine-wide, and `winget` runs winget-go
+winget-go-setup.exe --env-file \\server\share\winget-go.env --silent
+winget-go-setup.exe --exclude "Microsoft.Edge*" --exclude Google.Chrome --wau --backend portable
+winget-go-setup.exe --set WINGET_GO_LOCALE=de-DE --dry-run   # show what would happen
+```
+
+* `--alias` also installs `winget.exe`, so scripts that call `winget` work on machines without App Installer (Windows Server, LTSC, SYSTEM). Where native winget exists, winget-go hands commands on to it as usual.
+* Settings go into the scope's [`winget-go.env`](winget-go.env.example): `%APPDATA%\winget-go\` for a user install, `%ProgramData%\winget-go\` for a machine-wide one. Pass a ready-made file with `--env-file`, or put a `winget-go.env` next to the installer, e.g. on a deployment share. A file with no other flags is copied as is. Flags such as `--backend`, `--exclude`, `--exclude-file`, `--wau`, `--github`, `--locale`, `--autoupdate-minutes` and `--set KEY=VALUE` change single settings, and `--set KEY=` removes one. Invalid settings stop the install before anything changes.
+* Running the installer again updates winget-go and keeps your settings unless you pass new ones. The old file is saved as `winget-go.env.bak`.
+* Machine-wide installs are locked down so only administrators can change the program folder and the machine settings.
+* Uninstall from Apps & Features, or run `winget-go-setup.exe uninstall --scope user|machine [--purge]`. `--purge` also deletes the settings file. The source cache and the packages you installed with winget-go are left alone.
+
+The installer is winget-go itself under another name: any copy of `winget-go.exe` renamed to `winget-go-setup*.exe` acts as the installer.
+
+### Binaries
+
+Download a zip from the [releases](../../releases) page, or build it:
 
 ```sh
 go build -o winget-go ./cmd/winget-go          # host
@@ -160,6 +182,8 @@ The files are searched in this order (highest precedence first):
 
 Set `WINGET_GO_ENV_FILE` to use exactly one file instead. Exclusions from every file, the environment and the flags are combined. For other settings, a real environment variable beats the file. Env files may only set `WINGET_GO_*`, `GITHUB_TOKEN` and `GH_TOKEN`. To see which files were loaded and which patterns are active, run `winget-go --backend portable --info`.
 
+If you also run [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate) (WAU), set `WINGET_GO_WAU=1` to skip the same apps WAU skips. winget-go reads WAU's list the way WAU does: first the GPO blacklist, then `excluded_apps.txt` in the WAU folder, then WAU's `config\default_excluded_apps.txt`. You can also set `WINGET_GO_WAU` to a WAU folder or directly to a list file. These entries are combined with your other exclusions, and `--no-exclude` turns them off too.
+
 Native winget doesn't support exclusions. So when exclusions are configured, `upgrade`, `import` and `list --upgrade-available` use the Go implementation even if winget is installed. Forcing `--backend native` prints a warning that the exclusions are being ignored.
 
 ### Environment
@@ -169,6 +193,7 @@ Native winget doesn't support exclusions. So when exclusions are configured, `up
 | `WINGET_GO_BACKEND` | `auto`, `native` or `portable` |
 | `WINGET_GO_EXCLUDE` | Exclusion patterns (comma-, semicolon- or newline-separated) |
 | `WINGET_GO_EXCLUDE_FILE` | Exclusion list file(s), separated by `;` on Windows or `:` elsewhere |
+| `WINGET_GO_WAU` | Also read Winget-AutoUpdate's exclusions: `1` to find WAU, or a WAU folder or list file |
 | `WINGET_GO_ENV_FILE` | Load exactly this settings file instead of searching |
 | `WINGET_GO_GITHUB=1` | Turn on `--github` by default |
 | `WINGET_GO_AUTOUPDATE_MINUTES` | Source refresh interval (default 15; 0 turns it off) |
