@@ -7,23 +7,57 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-06
+
+This release adds a Windows installer, support for Winget-AutoUpdate's
+exclusion lists and a `lookup` command for tools on other platforms. Every
+new feature is opt-in, so existing setups behave exactly as before.
+
 ### Added
 
-- Windows installer, `winget-go-setup-<version>-windows-<arch>.exe`. It
-  installs per user or machine-wide, adds winget-go to `PATH`, registers it
-  in Apps & Features and can add a `winget.exe` alias (`--alias`). Settings
-  come from `--env-file`, a `winget-go.env` next to the installer, or flags
-  (`--backend`, `--exclude`, `--wau`, `--set KEY=VALUE`, …), and are
-  validated before anything changes. Machine-wide folders are restricted to
-  administrators.
-- `WINGET_GO_WAU`: read [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate)'s
-  exclusions (GPO blacklist, `excluded_apps.txt` or
-  `config\default_excluded_apps.txt`, in WAU's order) into the exclusion list.
-- `lookup`: find packages for application names and print JSON, optionally
-  with each match's publisher, homepage, release notes and GitHub repository
-  (`--details`). Names come from arguments or a JSON file (`--input`). For
-  tools on other platforms, such as Mac Update Manager. Always runs on the
-  Go implementation.
+- **Windows installer.** Download
+  `winget-go-setup-v1.1.0-windows-<arch>.exe` and run it. It installs
+  winget-go per user (`%LOCALAPPDATA%\Programs\winget-go`) or, from an
+  elevated prompt or as SYSTEM, machine-wide (`%ProgramFiles%\winget-go`).
+  It adds winget-go to `PATH` and registers it in Apps & Features, so you
+  can uninstall it from there.
+  - `--alias` also installs `winget.exe`, so scripts that call `winget`
+    work on machines without App Installer (Windows Server, LTSC, SYSTEM).
+    Where native winget exists, commands are still handed to it.
+  - Settings: pass a `winget-go.env` with `--env-file`, or place one next
+    to the installer, e.g. on a deployment share. Flags change single
+    settings: `--backend`, `--exclude`, `--exclude-file`, `--wau`,
+    `--github`, `--locale`, `--autoupdate-minutes` and `--set KEY=VALUE`.
+    Invalid settings stop the install before anything changes.
+  - Running it again updates winget-go and keeps your settings unless you
+    pass new ones. `--dry-run` shows what would happen, `--silent`
+    suppresses output, and `uninstall [--purge]` removes winget-go.
+  - Machine-wide installs restrict the program folder and the machine
+    settings to administrators.
+- **Winget-AutoUpdate exclusions.** Set `WINGET_GO_WAU=1` to skip the apps
+  that [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate)
+  skips. winget-go reads WAU's list the way WAU does: the GPO blacklist
+  first, then `excluded_apps.txt`, then `config\default_excluded_apps.txt`.
+  You can also point it at a WAU folder or a list file. These entries
+  combine with your other exclusions, and `--no-exclude` turns them off.
+- **`lookup`** finds the winget package for an application name and prints
+  JSON. With `--details` it adds each match's publisher, homepage,
+  release-notes URL and GitHub repository. Names come from arguments or a
+  JSON file (`--input`). It is meant for tools on other platforms, such as
+  Mac Update Manager. Versions in the output are Windows package versions.
+
+### Fixed
+
+- winget-go no longer takes a `winget.exe` in its own folder, or a hard
+  link to itself, for native winget.
+
+### Notes
+
+- The installer is not code-signed, so SmartScreen may warn the first time
+  it runs.
+- If you installed v1.0.0 from a zip and add winget-go to `PATH` yourself,
+  remove that copy after running the installer, so only one winget-go is on
+  `PATH`.
 
 ## [1.0.0] - 2026-11-20
 
@@ -79,5 +113,6 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
-[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/badamsz/winget-go/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/badamsz/winget-go/releases/tag/v1.0.0
