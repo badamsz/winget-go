@@ -19,6 +19,11 @@ section for each tag as its GitHub release notes.
 - `WINGET_GO_WAU`: read [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate)'s
   exclusions (GPO blacklist, `excluded_apps.txt` or
   `config\default_excluded_apps.txt`, in WAU's order) into the exclusion list.
+- `lookup`: find packages for application names and print JSON, optionally
+  with each match's publisher, homepage, release notes and GitHub repository
+  (`--details`). Names come from arguments or a JSON file (`--input`). For
+  tools on other platforms, such as Mac Update Manager. Always runs on the
+  Go implementation.
 
 ## [1.0.0] - 2026-11-20
 

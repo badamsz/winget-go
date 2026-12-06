@@ -106,7 +106,7 @@ func NewRoot(o Options) *cobra.Command {
 	root.AddCommand(
 		searchCmd(o), showCmd(o), listCmd(o), sourceCmd(o), hashCmd(o),
 		installCmd(o), upgradeCmd(o), uninstallCmd(o), downloadCmd(o),
-		exportCmd(o), importCmd(o),
+		exportCmd(o), importCmd(o), lookupCmd(o),
 	)
 	for _, name := range []string{"configure", "pin", "repair", "settings", "features", "validate", "dscv3", "mcp"} {
 		n := name
