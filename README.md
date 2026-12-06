@@ -11,7 +11,29 @@ It ships as a single static binary with no runtime dependencies.
 
 ## Install
 
-Download a binary from the [releases](../../releases) page, or build it:
+### Windows installer
+
+Download `winget-go-setup-<version>-windows-<arch>.exe` from the [releases](../../releases) page and run it. It installs winget-go and adds it to `PATH`, and it registers winget-go in Apps & Features so you can uninstall it there. Run it from a normal prompt for a per-user install, or from an elevated one (or as SYSTEM, e.g. from Intune) for a machine-wide install:
+
+```powershell
+winget-go-setup.exe                                  # per user: %LOCALAPPDATA%\Programs\winget-go
+winget-go-setup.exe --scope machine --alias          # machine-wide, and `winget` runs winget-go
+winget-go-setup.exe --env-file \\server\share\winget-go.env --silent
+winget-go-setup.exe --exclude "Microsoft.Edge*" --exclude Google.Chrome --wau --backend portable
+winget-go-setup.exe --set WINGET_GO_LOCALE=de-DE --dry-run   # show what would happen
+```
+
+* `--alias` also installs `winget.exe`, so scripts that call `winget` work on machines without App Installer (Windows Server, LTSC, SYSTEM). Where native winget exists, winget-go hands commands on to it as usual.
+* Settings go into the scope's [`winget-go.env`](winget-go.env.example): `%APPDATA%\winget-go\` for a user install, `%ProgramData%\winget-go\` for a machine-wide one. Pass a ready-made file with `--env-file`, or put a `winget-go.env` next to the installer, e.g. on a deployment share. A file with no other flags is copied as is. Flags such as `--backend`, `--exclude`, `--exclude-file`, `--wau`, `--github`, `--locale`, `--autoupdate-minutes` and `--set KEY=VALUE` change single settings, and `--set KEY=` removes one. Invalid settings stop the install before anything changes.
+* Running the installer again updates winget-go and keeps your settings unless you pass new ones. The old file is saved as `winget-go.env.bak`.
+* Machine-wide installs are locked down so only administrators can change the program folder and the machine settings.
+* Uninstall from Apps & Features, or run `winget-go-setup.exe uninstall --scope user|machine [--purge]`. `--purge` also deletes the settings file. The source cache and the packages you installed with winget-go are left alone.
+
+The installer is winget-go itself under another name: any copy of `winget-go.exe` renamed to `winget-go-setup*.exe` acts as the installer.
+
+### Binaries
+
+Download a zip from the [releases](../../releases) page, or build it:
 
 ```sh
 go build -o winget-go ./cmd/winget-go          # host

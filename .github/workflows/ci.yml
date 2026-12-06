@@ -37,6 +37,74 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+  setup-smoke:
+    # Exercises the real registry, PATH and file handling that unit tests
+    # replace with fakes: install, use and uninstall in user scope.
+    name: Installer smoke test (Windows)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install, use and uninstall winget-go-setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'winget-go-setup.exe'
+          go build -o $setup ./cmd/winget-go
+          # A winget-go.env next to the installer is picked up automatically.
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'winget-go.env') -Value 'WINGET_GO_LOCALE=en-GB'
+
+          & $setup --scope user --alias --exclude 'Smoke.Test*' --backend portable
+          if ($LASTEXITCODE) { throw "install failed ($LASTEXITCODE)" }
+
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\winget-go'
+          $envFile = Join-Path $env:APPDATA 'winget-go\winget-go.env'
+          Get-Content $envFile
+          foreach ($f in 'winget-go.exe', 'winget.exe', 'winget-go-setup.exe') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "$f missing" }
+          }
+          if ((Get-Content $envFile -Raw) -notmatch 'WINGET_GO_LOCALE="en-GB"') { throw 'sibling env file not applied' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if ($userPath -notcontains $dir) { throw 'install folder not on the user PATH' }
+
+          $info = & (Join-Path $dir 'winget.exe') --backend portable --info | Out-String
+          $info
+          if ($info -notmatch 'Smoke\.Test\*') { throw 'exclusion from the installed settings is not active' }
+          if ($info -match 'Native winget:.*Programs\\winget-go') { throw 'the alias was taken for native winget' }
+
+          # Uninstall exactly as Apps & Features would.
+          $arp = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\winget-go'
+          $arp | Format-List DisplayName, DisplayVersion, InstallLocation, QuietUninstallString
+          $p = Start-Process cmd.exe -ArgumentList "/c `"$($arp.QuietUninstallString)`"" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode) { throw "uninstall failed ($($p.ExitCode))" }
+          if (Test-Path $dir) { Get-ChildItem $dir; throw 'install folder still exists' }
+          if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\winget-go') { throw 'Apps & Features entry still exists' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if ($userPath -contains $dir) { throw 'install folder still on the user PATH' }
+          if (-not (Test-Path $envFile)) { throw 'settings must survive an uninstall without --purge' }
+
+          & $setup uninstall --scope user --purge --silent
+          if ($LASTEXITCODE -or (Test-Path $envFile)) { throw '--purge did not remove the settings' }
+
+          # Machine scope (runners are elevated): a custom folder must not
+          # inherit C:\'s "Users may modify" permission.
+          $mdir = 'C:\winget-go-smoke'
+          & $setup --scope machine --dir $mdir --silent
+          if ($LASTEXITCODE) { throw "machine install failed ($LASTEXITCODE)" }
+          $acl = Get-Acl $mdir
+          $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited
+          if ($acl.Access | Where-Object { $_.IdentityReference -match 'Users$' -and $_.FileSystemRights -match 'Write|Modify|FullControl|CreateFiles|AppendData' }) {
+            throw 'standard users can write to the machine install folder'
+          }
+          if (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -notcontains $mdir) { throw 'not on the system PATH' }
+          & (Join-Path $mdir 'winget-go-setup.exe') uninstall --scope machine --dir $mdir --purge --silent
+          if ($LASTEXITCODE) { throw "machine uninstall failed ($LASTEXITCODE)" }
+          if (Test-Path $mdir) { Get-ChildItem $mdir; throw 'machine install folder still exists' }
+          if (([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') -contains $mdir) { throw 'still on the system PATH' }
+
   build:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
     needs: test

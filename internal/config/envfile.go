@@ -13,6 +13,9 @@ import (
 // EnvFileName is the settings file winget-go looks for automatically.
 const EnvFileName = "winget-go.env"
 
+// IsListKey reports whether a setting is merged across sources.
+func IsListKey(k string) bool { return listKeys[k] }
+
 // listKeys accumulate across every env file and the real environment
 // instead of the first value winning, so a machine-wide exclusion list and
 // a user's own list combine.
@@ -24,9 +27,10 @@ var listKeys = map[string]bool{
 // fileLists holds list-key values read from env files.
 var fileLists = map[string][]string{}
 
-// allowedKey limits env files to winget-go's own settings (plus GitHub
-// tokens), so a dropped-in file cannot alter PATH or other process state.
-func allowedKey(k string) bool {
+// AllowedKey reports whether an env file may set k: only winget-go's
+// own settings (plus GitHub tokens), so a dropped-in file cannot alter
+// PATH or other process state.
+func AllowedKey(k string) bool {
 	return strings.HasPrefix(k, "WINGET_GO_") || k == "GITHUB_TOKEN" || k == "GH_TOKEN"
 }
 
@@ -77,7 +81,7 @@ func LoadEnvFiles() ([]string, error) {
 		loaded = append(loaded, f)
 		for _, kv := range vals {
 			switch {
-			case !allowedKey(kv[0]):
+			case !AllowedKey(kv[0]):
 				fmt.Fprintf(os.Stderr, "warning: %s: ignoring %s (only WINGET_GO_*, GITHUB_TOKEN and GH_TOKEN are allowed)\n", f, kv[0])
 			case listKeys[kv[0]]:
 				fileLists[kv[0]] = append(fileLists[kv[0]], kv[1])

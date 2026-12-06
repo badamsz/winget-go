@@ -32,3 +32,24 @@ func MachineRegistryStrings(path string) ([]string, bool, error) { return nil, f
 
 // MachineRegistryString finds no registry off Windows.
 func MachineRegistryString(path, name string) string { return "" }
+
+// AddToPath is unsupported off Windows.
+func AddToPath(dir string, machine bool) (bool, error) { return false, ErrUnsupported }
+
+// RemoveFromPath is unsupported off Windows.
+func RemoveFromPath(dir string, machine bool) (bool, error) { return false, ErrUnsupported }
+
+// WriteUninstallEntry is unsupported off Windows.
+func WriteUninstallEntry(machine bool, keyName string, e UninstallEntry) error { return ErrUnsupported }
+
+// DeleteUninstallEntry is unsupported off Windows.
+func DeleteUninstallEntry(machine bool, keyName string) error { return ErrUnsupported }
+
+// DeleteOnReboot is unsupported off Windows.
+func DeleteOnReboot(path string) error { return ErrUnsupported }
+
+// OwnsConsole is always false off Windows.
+func OwnsConsole() bool { return false }
+
+// RestrictToAdmins is unsupported off Windows.
+func RestrictToAdmins(dir string) error { return ErrUnsupported }

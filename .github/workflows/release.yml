@@ -36,6 +36,8 @@ jobs:
             cp README.md CHANGELOG.md LICENSE winget-go.env.example "build/$name/"
             if [ "$GOOS" = windows ]; then
               (cd build && zip -qr "../dist/$name.zip" "$name")
+              # The installer is the same binary under a winget-go-setup* name.
+              cp "build/$name/winget-go.exe" "dist/winget-go-setup-${VERSION}-${GOOS}-${GOARCH}.exe"
             else
               tar -C build -czf "dist/$name.tar.gz" "$name"
             fi
