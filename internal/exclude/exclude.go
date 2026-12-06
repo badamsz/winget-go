@@ -27,6 +27,13 @@ type pattern struct {
 // List is a compiled exclusion list. A nil *List excludes nothing.
 type List struct {
 	patterns []pattern
+	warnings []string
+}
+
+// validGlob reports whether a lower-cased pattern is a valid glob.
+func validGlob(g string) bool {
+	_, err := path.Match(g, "")
+	return err == nil
 }
 
 // Split parses a list string into patterns.
@@ -54,8 +61,8 @@ func (l *List) Add(origin string, patterns ...string) error {
 			p.byName, g = true, strings.TrimSpace(raw[len(raw)-len(rest):])
 		}
 		p.glob = strings.ToLower(g)
-		if _, err := path.Match(p.glob, ""); err != nil {
-			return fmt.Errorf("%s: invalid exclusion pattern %q: %w", origin, raw, err)
+		if !validGlob(p.glob) {
+			return fmt.Errorf("%s: invalid exclusion pattern %q: %w", origin, raw, path.ErrBadPattern)
 		}
 		l.patterns = append(l.patterns, p)
 	}
@@ -87,6 +94,15 @@ func (l *List) Len() int {
 		return 0
 	}
 	return len(l.patterns)
+}
+
+// Warnings returns problems that did not stop the list from loading,
+// e.g. WINGET_GO_WAU set on a machine without Winget-AutoUpdate.
+func (l *List) Warnings() []string {
+	if l == nil {
+		return nil
+	}
+	return l.warnings
 }
 
 // Patterns returns "pattern (origin)" descriptions.
@@ -131,7 +147,8 @@ type Options struct {
 
 // Load builds the effective list: WINGET_GO_EXCLUDE and
 // WINGET_GO_EXCLUDE_FILE from the environment and every winget-go.env
-// file, plus command-line flags. --no-exclude yields an empty list.
+// file, Winget-AutoUpdate's list when WINGET_GO_WAU is set (see wau.go),
+// plus command-line flags. --no-exclude yields an empty list.
 func Load(o Options) (*List, error) {
 	l := &List{}
 	if o.Disable {
@@ -152,6 +169,9 @@ func Load(o Options) (*List, error) {
 			return nil, err
 		}
 	}
+	if err := l.addWAU(); err != nil {
+		return nil, err
+	}
 	for _, v := range o.Patterns {
 		if err := l.Add("--exclude", Split(v)...); err != nil {
 			return nil, err
@@ -163,7 +183,8 @@ func Load(o Options) (*List, error) {
 // Configured reports whether the environment / env files define any
 // exclusions (used to steer backend selection before flags are parsed).
 func Configured() bool {
-	return len(config.ListSetting("WINGET_GO_EXCLUDE")) > 0 || len(config.ListSetting("WINGET_GO_EXCLUDE_FILE")) > 0
+	return len(config.ListSetting("WINGET_GO_EXCLUDE")) > 0 || len(config.ListSetting("WINGET_GO_EXCLUDE_FILE")) > 0 ||
+		wauMode() != ""
 }
 
 // splitPaths splits a WINGET_GO_EXCLUDE_FILE value on the OS list

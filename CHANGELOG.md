@@ -5,6 +5,14 @@ All notable changes to winget-go are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The release workflow publishes the
 section for each tag as its GitHub release notes.
 
+## [Unreleased]
+
+### Added
+
+- `WINGET_GO_WAU`: read [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate)'s
+  exclusions (GPO blacklist, `excluded_apps.txt` or
+  `config\default_excluded_apps.txt`, in WAU's order) into the exclusion list.
+
 ## [1.0.0] - 2026-11-20
 
 First stable release. winget-go is a single static binary that speaks
@@ -59,4 +67,5 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/badamsz/winget-go/releases/tag/v1.0.0

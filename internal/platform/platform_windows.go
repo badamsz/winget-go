@@ -410,3 +410,43 @@ catch { [Console]::Out.WriteLine(('0x{0:X8}' -f $_.Exception.HResult)); [Console
 	}
 	return me
 }
+
+// MachineRegistryStrings returns the string values of an HKLM key (64-bit
+// view), in registry order. exists is false when the key is missing.
+func MachineRegistryStrings(path string) (values []string, exists bool, err error) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer k.Close()
+	names, err := k.ReadValueNames(-1)
+	if err != nil {
+		return nil, true, err
+	}
+	for _, n := range names {
+		if s, _, err := k.GetStringValue(n); err == nil {
+			values = append(values, s)
+		}
+	}
+	return values, true, nil
+}
+
+// MachineRegistryString reads one string value from an HKLM key, trying
+// the 64-bit view and then the 32-bit (WOW6432Node) view.
+func MachineRegistryString(path, name string) string {
+	for _, view := range []uint32{registry.WOW64_64KEY, registry.WOW64_32KEY} {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE|view)
+		if err != nil {
+			continue
+		}
+		s, _, err := k.GetStringValue(name)
+		k.Close()
+		if err == nil && s != "" {
+			return s
+		}
+	}
+	return ""
+}

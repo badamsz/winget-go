@@ -60,10 +60,10 @@ flowchart TD
 | `internal/installer` | Installer selection, default switches per technology, argument building, exit codes, execution, portable/zip installs, uninstall command parsing. |
 | `internal/installed` | winget-go install records (`installed.json`), ARP snapshots/diffs, correlation of installed apps to packages. |
 | `internal/github` | GitHub Releases lookup, asset matching, digest-based hashes, response cache. |
-| `internal/platform` | OS boundary: process launch + UAC elevation (`ShellExecuteExW runas`), ARP registry enumeration, MSIX enumeration/removal (Windows PowerShell `Get-AppxPackage` / `Remove-AppxPackage`, manifest display names via `SHLoadIndirectString`), user `PATH` edits, native winget discovery. Off Windows, these are stubs. |
+| `internal/platform` | OS boundary: process launch + UAC elevation (`ShellExecuteExW runas`), ARP registry enumeration, MSIX enumeration/removal (Windows PowerShell `Get-AppxPackage` / `Remove-AppxPackage`, manifest display names via `SHLoadIndirectString`), user `PATH` edits, native winget discovery, HKLM string reads (`MachineRegistryStrings`, `MachineRegistryString`). Off Windows, these are stubs. |
 | `internal/httpx` | Shared HTTP client, User-Agent, streaming download with progress and SHA-256. |
 | `internal/config` | On-disk locations, `sources.json`, environment settings, `winget-go.env` discovery/parsing, version string. |
-| `internal/exclude` | Exclusion lists: pattern parsing (globs on Id, `name:` globs on display name), loading from env/env files/flags/list files, matching. |
+| `internal/exclude` | Exclusion lists: pattern parsing (globs on Id, `name:` globs on display name), loading from env/env files/flags/list files and Winget-AutoUpdate's list (`wau.go`), matching. |
 | `internal/version` | winget-compatible version comparison and version-line prefixes (`Prefix`). |
 
 Dependency direction: `cli → engine → {source, installer, installed, github, exclude} → {manifest, platform, httpx, config, version, mszyml}`. `platform` imports nothing internal, which keeps the OS-specific surface small.
@@ -213,11 +213,22 @@ Enabled with `--github` on `install`, `upgrade`, `download`, `show`, `list` and 
 
 ### Exclusions
 
-`exclude.Load` builds a `*exclude.List` from `WINGET_GO_EXCLUDE` (environment + files), the plain-text lists named by `WINGET_GO_EXCLUDE_FILE`, `--exclude` (repeatable, comma-separated) and `--exclude-file`. `--no-exclude` yields an empty list.
+`exclude.Load` builds a `*exclude.List` from `WINGET_GO_EXCLUDE` (environment + files), the plain-text lists named by `WINGET_GO_EXCLUDE_FILE`, Winget-AutoUpdate's list when `WINGET_GO_WAU` is set (below), `--exclude` (repeatable, comma-separated) and `--exclude-file`. `--no-exclude` yields an empty list.
 
 * Patterns are `path.Match` globs, lowercased on both sides, matched against the package Id. The `name:` prefix matches the display name instead. Lists split on `,` `;` and newlines, and `#` starts a comment. Invalid patterns are errors, never silently ignored.
 * They apply to `upgrade` (the table, `--all`, and a named package, which errors with a `--no-exclude` hint), to `list` (the Available column shows `(excluded)`, and `--upgrade-available` hides excluded rows), to `import` (excluded entries are skipped) to `uninstall --old-versions` (excluded products are never removed) and to wildcard `uninstall` queries (excluded entries are skipped). They do not block an explicit `install` or an `uninstall` by plain name or Id.
-* `winget-go --info` lists the env files searched, whether each was loaded, and the active patterns with their origin.
+* `winget-go --info` lists the env files searched, whether each was loaded, the active patterns with their origin, and any warnings (`List.Warnings`).
+
+### Winget-AutoUpdate (WAU) exclusions
+
+[Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate) keeps its own list of apps it must not upgrade. `WINGET_GO_WAU` (a scalar setting, off by default) adds that list to the exclusion list, so winget-go and WAU skip the same apps:
+
+* `1`/`true`/`yes`/`on`/`auto`: locate WAU. The install folder is `InstallLocation` under `HKLM\SOFTWARE\Romanitho\Winget-AutoUpdate` (64-bit, then 32-bit view), falling back to `%ProgramFiles%\Winget-AutoUpdate`.
+* A directory: use it as the WAU folder, e.g. a `WAU_ListPath` share.
+* A file: use exactly that list.
+* `0`/`false`/`no`/`off`/empty: off.
+
+For the auto and directory forms, the first source that exists wins, as in WAU's `Get-ExcludedApps`. The order is the GPO values under `HKLM\SOFTWARE\Policies\Romanitho\Winget-AutoUpdate\BlackList` (an empty key still wins), then `<dir>\excluded_apps.txt` (where WAU also syncs a `WAU_ListPath` list), then `<dir>\config\default_excluded_apps.txt`. Entries are one Id per line, matched like WAU's PowerShell `-like`. That is the same glob matching as other patterns, but always against the Id, never with `name:`. Empty lines and `#` lines are skipped. WAU's whitelist mode (`WAU_UseWhiteList`, `included_apps.txt`) is not read. If WAU is not found in auto mode, or the folder has no list, `List.Warnings` reports it and the run continues. A missing explicit path is an error. `WINGET_GO_WAU` counts as configured exclusions for backend selection (§2), and `--no-exclude` drops these entries too. The registry reads go through `platform`, and tests replace them through the `wauGPO`/`wauInstallPath` hooks.
 
 ## 9. Platform support
 

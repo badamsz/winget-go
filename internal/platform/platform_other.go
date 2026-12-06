@@ -26,3 +26,9 @@ func ReadMSIX(ctx context.Context) ([]MSIXPackage, error) { return nil, nil }
 
 // RemoveMSIX is unsupported off Windows.
 func RemoveMSIX(ctx context.Context, fullName string) error { return ErrUnsupported }
+
+// MachineRegistryStrings finds no registry off Windows.
+func MachineRegistryStrings(path string) ([]string, bool, error) { return nil, false, nil }
+
+// MachineRegistryString finds no registry off Windows.
+func MachineRegistryString(path, name string) string { return "" }

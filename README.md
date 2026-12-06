@@ -149,6 +149,8 @@ The files are searched in this order (highest precedence first):
 
 Set `WINGET_GO_ENV_FILE` to use exactly one file instead. Exclusions from every file, the environment and the flags are combined. For other settings, a real environment variable beats the file. Env files may only set `WINGET_GO_*`, `GITHUB_TOKEN` and `GH_TOKEN`. To see which files were loaded and which patterns are active, run `winget-go --backend portable --info`.
 
+If you also run [Winget-AutoUpdate](https://github.com/Romanitho/Winget-AutoUpdate) (WAU), set `WINGET_GO_WAU=1` to skip the same apps WAU skips. winget-go reads WAU's list the way WAU does: first the GPO blacklist, then `excluded_apps.txt` in the WAU folder, then WAU's `config\default_excluded_apps.txt`. You can also set `WINGET_GO_WAU` to a WAU folder or directly to a list file. These entries are combined with your other exclusions, and `--no-exclude` turns them off too.
+
 Native winget doesn't support exclusions. So when exclusions are configured, `upgrade`, `import` and `list --upgrade-available` use the Go implementation even if winget is installed. Forcing `--backend native` prints a warning that the exclusions are being ignored.
 
 ### Environment
@@ -158,6 +160,7 @@ Native winget doesn't support exclusions. So when exclusions are configured, `up
 | `WINGET_GO_BACKEND` | `auto`, `native` or `portable` |
 | `WINGET_GO_EXCLUDE` | Exclusion patterns (comma-, semicolon- or newline-separated) |
 | `WINGET_GO_EXCLUDE_FILE` | Exclusion list file(s), separated by `;` on Windows or `:` elsewhere |
+| `WINGET_GO_WAU` | Also read Winget-AutoUpdate's exclusions: `1` to find WAU, or a WAU folder or list file |
 | `WINGET_GO_ENV_FILE` | Load exactly this settings file instead of searching |
 | `WINGET_GO_GITHUB=1` | Turn on `--github` by default |
 | `WINGET_GO_AUTOUPDATE_MINUTES` | Source refresh interval (default 15; 0 turns it off) |
