@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -458,7 +459,8 @@ func TestUpdateStandaloneCopy(t *testing.T) {
 	if read(t, exe) != "new" || len(sys.arp) != 0 {
 		t.Fatalf("content=%q arp=%v", read(t, exe), sys.arp)
 	}
-	if fi, _ := os.Stat(exe); fi.Mode().Perm()&0o100 == 0 {
+	// Windows has no execute bit (Go reports 0666); elsewhere it must stay set.
+	if fi, _ := os.Stat(exe); runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 {
 		t.Error("the new binary must stay executable")
 	}
 }
