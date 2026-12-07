@@ -7,14 +7,38 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+winget-go can now update itself. From this release on, `winget-go
+self-update` installs new versions straight from GitHub.
+
 ### Added
 
-- `self-update`: update winget-go from its GitHub releases (`--check` to
-  only look, `--version` for a specific release). Downloads are checked
-  against the release's `SHA256SUMS` and GitHub's digest, and the new
-  binary must start and report the right version before it replaces the
-  running copy. Installs made with `winget-go-setup` keep their alias,
-  uninstaller and Apps & Features version in step.
+- **`self-update`** downloads the latest winget-go release for your system
+  and replaces the running copy.
+  - `--check` only reports whether a newer release exists. `--version
+    v1.2.0` installs a specific release, and `--force` reinstalls or
+    downgrades.
+  - The download must match the release's `SHA256SUMS` and GitHub's
+    checksum, and the new binary must start and report the expected
+    version before anything is replaced.
+  - Installs made with `winget-go-setup` stay consistent: the `winget.exe`
+    alias, the uninstaller and the version shown in Apps & Features are
+    updated, and your settings are kept. A machine-wide install needs an
+    elevated prompt; a copy in a system folder on macOS or Linux needs
+    `sudo`.
+  - Set `GITHUB_TOKEN` if you reach GitHub's API rate limit.
+
+### Changed
+
+- Updated the SQLite library (`modernc.org/sqlite`) to v1.64.0.
+
+### Notes
+
+- v1.1.0 and earlier have no `self-update`, so update to v1.2.0 the usual
+  way once: re-run the installer (`winget-go-setup-v1.2.0-windows-<arch>.exe`,
+  which keeps your settings) or replace the binary from the archive. Later
+  releases can then be installed with `winget-go self-update`.
 
 ## [1.1.0] - 2026-12-06
 
@@ -122,6 +146,7 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
-[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/badamsz/winget-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/badamsz/winget-go/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/badamsz/winget-go/releases/tag/v1.0.0
