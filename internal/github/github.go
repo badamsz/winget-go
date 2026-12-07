@@ -88,8 +88,15 @@ type cached struct {
 	Body    []byte    `json:"body"`
 }
 
-// Latest returns the latest (non-prerelease, non-draft) release.
+// Latest returns the latest (non-prerelease, non-draft) release, reusing
+// a cached answer for up to CacheTTL.
 func Latest(ctx context.Context, owner, repo string) (*Release, error) {
+	return LatestWithin(ctx, owner, repo, CacheTTL)
+}
+
+// LatestWithin is Latest with its own cache age. With maxAge 0 it always
+// asks GitHub, conditionally, so an unchanged answer costs no rate limit.
+func LatestWithin(ctx context.Context, owner, repo string, maxAge time.Duration) (*Release, error) {
 	safe := regexp.MustCompile(`[^A-Za-z0-9._-]`)
 	cachePath := filepath.Join(config.CacheDir(), "github",
 		safe.ReplaceAllString(owner, "_")+"__"+safe.ReplaceAllString(repo, "_")+".json")
@@ -97,7 +104,7 @@ func Latest(ctx context.Context, owner, repo string) (*Release, error) {
 	if b, err := os.ReadFile(cachePath); err == nil {
 		_ = json.Unmarshal(b, &c)
 	}
-	if len(c.Body) == 0 || time.Since(c.Fetched) > CacheTTL {
+	if len(c.Body) == 0 || time.Since(c.Fetched) >= maxAge {
 		body, etag, err := fetch(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/latest",
 			APIBase, url.PathEscape(owner), url.PathEscape(repo)), c.ETag)
 		switch {
@@ -116,6 +123,23 @@ func Latest(ctx context.Context, owner, repo string) (*Release, error) {
 	}
 	var r Release
 	if err := json.Unmarshal(c.Body, &r); err != nil {
+		return nil, fmt.Errorf("github: decode release: %w", err)
+	}
+	return &r, nil
+}
+
+// ByTag returns the release with the given tag (not cached).
+func ByTag(ctx context.Context, owner, repo, tag string) (*Release, error) {
+	body, _, err := fetch(ctx, fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s",
+		APIBase, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(tag)), "")
+	if err != nil {
+		if strings.Contains(err.Error(), "no published release") {
+			return nil, fmt.Errorf("github: no release tagged %s", tag)
+		}
+		return nil, err
+	}
+	var r Release
+	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("github: decode release: %w", err)
 	}
 	return &r, nil

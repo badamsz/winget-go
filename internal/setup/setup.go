@@ -47,6 +47,9 @@ type System interface {
 	DeleteUninstallEntry(machine bool, key string) error
 	DeleteOnReboot(path string) error
 	RestrictToAdmins(dir string) error
+	// UninstallLocation is the InstallLocation of an Apps & Features
+	// entry, or "" when there is none.
+	UninstallLocation(machine bool, key string) string
 }
 
 // Real is the System backed by internal/platform.
@@ -69,6 +72,9 @@ func (Real) DeleteUninstallEntry(machine bool, key string) error {
 }
 func (Real) DeleteOnReboot(path string) error  { return platform.DeleteOnReboot(path) }
 func (Real) RestrictToAdmins(dir string) error { return platform.RestrictToAdmins(dir) }
+func (Real) UninstallLocation(machine bool, key string) string {
+	return platform.UninstallLocation(machine, key)
+}
 
 // Scope values.
 const (
@@ -248,16 +254,7 @@ func Install(sys System, o InstallOptions) (Layout, error) {
 			return l, fmt.Errorf("add to PATH: %w", err)
 		}
 	}
-	scopeArg := " uninstall --scope " + l.Scope + ` --dir "` + l.Dir + `"`
-	setupExe := `"` + filepath.Join(l.Dir, SetupName) + `"`
-	if err := sys.WriteUninstallEntry(l.Machine(), ARPKey, platform.UninstallEntry{
-		DisplayName: "winget-go", DisplayVersion: o.Version, Publisher: "winget-go",
-		InstallLocation: l.Dir, DisplayIcon: exe,
-		UninstallString:      setupExe + scopeArg,
-		QuietUninstallString: setupExe + scopeArg + " --silent",
-		URLInfoAbout:         homepage,
-		EstimatedSizeKB:      sizeKB(exe),
-	}); err != nil {
+	if err := sys.WriteUninstallEntry(l.Machine(), ARPKey, arpEntry(l, o.Version)); err != nil {
 		return l, fmt.Errorf("register in Apps & Features: %w", err)
 	}
 
@@ -266,6 +263,85 @@ func Install(sys System, o InstallOptions) (Layout, error) {
 		fmt.Fprintln(out, "`winget` now runs winget-go, which hands commands to native winget when it is installed.")
 	}
 	return l, nil
+}
+
+// arpEntry is the Apps & Features entry for an install.
+func arpEntry(l Layout, version string) platform.UninstallEntry {
+	exe := filepath.Join(l.Dir, ExeName)
+	scopeArg := " uninstall --scope " + l.Scope + ` --dir "` + l.Dir + `"`
+	setupExe := `"` + filepath.Join(l.Dir, SetupName) + `"`
+	return platform.UninstallEntry{
+		DisplayName: "winget-go", DisplayVersion: version, Publisher: "winget-go",
+		InstallLocation: l.Dir, DisplayIcon: exe,
+		UninstallString:      setupExe + scopeArg,
+		QuietUninstallString: setupExe + scopeArg + " --silent",
+		URLInfoAbout:         homepage,
+		EstimatedSizeKB:      sizeKB(exe),
+	}
+}
+
+// Update replaces the winget-go binary that exe belongs to with
+// newBinary, for self-update. exe is the running executable (symlinks
+// resolved).
+//
+//   - In a folder made by the installer (it holds winget-go-setup.exe),
+//     winget-go.exe is replaced, the uninstaller and any winget.exe alias
+//     are linked to it again, and the Apps & Features version is updated.
+//     Which scope owns the folder comes from the Apps & Features entries;
+//     a machine install needs an elevated prompt.
+//   - Anywhere else (an unzipped or untarred copy), exe alone is replaced.
+//
+// Settings files are never touched.
+func Update(sys System, exe, newBinary, version string) error {
+	dir := filepath.Dir(exe)
+	if !hasFile(dir, SetupName) || !hasFile(dir, ExeName) {
+		if err := installFile(sys, newBinary, exe, false); err != nil {
+			return writeHint(err)
+		}
+		return nil
+	}
+	var owner *Layout
+	for _, machine := range []bool{true, false} {
+		if loc := sys.UninstallLocation(machine, ARPKey); loc != "" && sameDir(loc, dir) {
+			l := Layout{Scope: map[bool]string{true: ScopeMachine, false: ScopeUser}[machine], Dir: dir}
+			owner = &l
+			break
+		}
+	}
+	if owner != nil && owner.Machine() && !sys.IsElevated() {
+		return errors.New("winget-go is installed machine-wide; run self-update from an elevated prompt")
+	}
+	main := filepath.Join(dir, ExeName)
+	if err := installFile(sys, newBinary, main, false); err != nil {
+		return writeHint(err)
+	}
+	links := []string{SetupName}
+	if hasFile(dir, AliasName) {
+		links = append(links, AliasName)
+	}
+	for _, name := range links {
+		if err := installFile(sys, main, filepath.Join(dir, name), true); err != nil {
+			return fmt.Errorf("relink %s: %w", name, err)
+		}
+	}
+	if owner != nil {
+		if err := sys.WriteUninstallEntry(owner.Machine(), ARPKey, arpEntry(*owner, version)); err != nil {
+			return fmt.Errorf("update Apps & Features entry: %w", err)
+		}
+	}
+	return nil
+}
+
+// writeHint explains a permission error when replacing the binary.
+func writeHint(err error) error {
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("%w (run self-update with the rights that installed winget-go, e.g. an elevated prompt or sudo)", err)
+	}
+	return err
+}
+
+func sameDir(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(strings.TrimRight(a, `\/`)), filepath.Clean(strings.TrimRight(b, `\/`)))
 }
 
 // UninstallOptions configure Uninstall.
@@ -355,16 +431,26 @@ func installFile(sys System, src, dst string, link bool) error {
 	if di, err := os.Stat(dst); err == nil && os.SameFile(si, di) {
 		return nil // already in place, e.g. setup re-run from the install folder
 	}
-	if err := removeFile(sys, dst); err != nil {
-		return err
-	}
 	if link {
+		if err := removeFile(sys, dst); err != nil {
+			return err
+		}
 		if err := os.Link(src, dst); err == nil {
 			return nil
 		}
 	}
+	// Copy first, so a failed copy leaves the old file in place. Renaming
+	// over dst is atomic on Unix; Windows refuses it for a running
+	// executable, which removeFile then moves out of the way.
 	tmp := dst + ".new"
 	if err := copyFile(src, tmp); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err == nil {
+		return nil
+	}
+	if err := removeFile(sys, dst); err != nil {
 		os.Remove(tmp)
 		return err
 	}

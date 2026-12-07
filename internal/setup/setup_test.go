@@ -55,6 +55,12 @@ func (f *fakeSys) DeleteUninstallEntry(machine bool, key string) error {
 	return nil
 }
 func (f *fakeSys) DeleteOnReboot(string) error { return nil }
+func (f *fakeSys) UninstallLocation(machine bool, key string) string {
+	if e := f.arp[machine]; e != nil {
+		return e.InstallLocation
+	}
+	return ""
+}
 func (f *fakeSys) RestrictToAdmins(dir string) error {
 	f.secured = append(f.secured, dir)
 	return nil
@@ -440,5 +446,64 @@ func TestCLI(t *testing.T) {
 
 	if code := Run(e, []string{"--set", "NOPE"}); code != 1 || !strings.Contains(stderr.String(), "KEY=VALUE") {
 		t.Errorf("bad --set: exit %d, %s", code, stderr.String())
+	}
+}
+
+func TestUpdateStandaloneCopy(t *testing.T) {
+	sys := newFakeSys(t)
+	exe := writeFile(t, filepath.Join(t.TempDir(), "winget-go"), "old")
+	if err := Update(sys, exe, fakeBinary(t, "new", "new"), "1.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, exe) != "new" || len(sys.arp) != 0 {
+		t.Fatalf("content=%q arp=%v", read(t, exe), sys.arp)
+	}
+	if fi, _ := os.Stat(exe); fi.Mode().Perm()&0o100 == 0 {
+		t.Error("the new binary must stay executable")
+	}
+}
+
+func TestUpdateInstalledLayout(t *testing.T) {
+	sys := newFakeSys(t)
+	l, err := Install(sys, InstallOptions{Source: fakeBinary(t, "s.exe", "v1"), Alias: true, Version: "1.1.0", Out: &bytes.Buffer{},
+		Settings: []setting{{"WINGET_GO_LOCALE", "de-DE"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := read(t, l.EnvFile)
+	// Running through the alias must update the whole install.
+	if err := Update(sys, filepath.Join(l.Dir, AliasName), fakeBinary(t, "new.exe", "v2"), "1.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(l.Dir, ExeName)
+	for _, name := range []string{ExeName, SetupName, AliasName} {
+		if got := read(t, filepath.Join(l.Dir, name)); got != "v2" {
+			t.Errorf("%s = %q after update", name, got)
+		}
+	}
+	if !sameFile(t, exe, filepath.Join(l.Dir, SetupName)) || !sameFile(t, exe, filepath.Join(l.Dir, AliasName)) {
+		t.Error("uninstaller and alias must be linked to the new binary")
+	}
+	if e := sys.arp[false]; e == nil || e.DisplayVersion != "1.2.0" || e.InstallLocation != l.Dir {
+		t.Fatalf("Apps & Features entry: %+v", e)
+	}
+	if read(t, l.EnvFile) != settings {
+		t.Error("self-update must not touch the settings")
+	}
+}
+
+func TestUpdateMachineInstallNeedsElevation(t *testing.T) {
+	sys := newFakeSys(t)
+	sys.elevated = true
+	l, err := Install(sys, InstallOptions{Source: fakeBinary(t, "s.exe", "v1"), Version: "1.1.0", Out: &bytes.Buffer{}})
+	if err != nil || !l.Machine() {
+		t.Fatal(l, err)
+	}
+	sys.elevated = false
+	if err := Update(sys, filepath.Join(l.Dir, ExeName), fakeBinary(t, "new.exe", "v2"), "1.2.0"); err == nil {
+		t.Fatal("updating a machine install without elevation must fail")
+	}
+	if read(t, filepath.Join(l.Dir, ExeName)) != "v1" || sys.arp[true].DisplayVersion != "1.1.0" {
+		t.Error("nothing may change when the update is refused")
 	}
 }

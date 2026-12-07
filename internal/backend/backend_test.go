@@ -23,6 +23,9 @@ func TestDecide(t *testing.T) {
 	if d, _ := Decide([]string{"lookup", "MakeMKV", "--details"}, found, Hints{}); d.Kind != Portable {
 		t.Fatalf("lookup is a winget-go command: %+v", d)
 	}
+	if d, _ := Decide([]string{"self-update", "--check"}, found, Hints{}); d.Kind != Portable {
+		t.Fatalf("self-update is a winget-go command: %+v", d)
+	}
 	if d, _ := Decide([]string{"install", "x", "--github"}, found, Hints{}); d.Kind != Portable {
 		t.Fatalf("--github should force portable: %+v", d)
 	}

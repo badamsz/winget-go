@@ -50,6 +50,8 @@ jobs:
           go-version-file: go.mod
       - name: Install, use and uninstall winget-go-setup
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = Join-Path $env:RUNNER_TEMP 'winget-go-setup.exe'
@@ -74,6 +76,20 @@ jobs:
           $info
           if ($info -notmatch 'Smoke\.Test\*') { throw 'exclusion from the installed settings is not active' }
           if ($info -match 'Native winget:.*Programs\\winget-go') { throw 'the alias was taken for native winget' }
+
+          # Self-update the installed copy through the alias: replaces the
+          # running winget-go and relinks the uninstaller and the alias.
+          & (Join-Path $dir 'winget.exe') self-update --version v1.1.0 --force
+          if ($LASTEXITCODE) { throw "self-update failed ($LASTEXITCODE)" }
+          foreach ($f in 'winget-go.exe', 'winget.exe') {
+            $v = & (Join-Path $dir $f) --backend portable --version
+            if ($v -ne 'v1.1.0') { throw "$f reports $v after self-update" }
+          }
+          # winget-go-setup.exe starts as the installer, so compare contents instead.
+          $hashes = 'winget-go.exe', 'winget.exe', 'winget-go-setup.exe' | ForEach-Object { (Get-FileHash (Join-Path $dir $_)).Hash } | Select-Object -Unique
+          if (@($hashes).Count -ne 1) { throw 'alias and uninstaller were not relinked to the new binary' }
+          $arpVersion = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\winget-go').DisplayVersion
+          if ($arpVersion -ne '1.1.0') { throw "Apps & Features shows $arpVersion after self-update" }
 
           # Uninstall exactly as Apps & Features would.
           $arp = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\winget-go'

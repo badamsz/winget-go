@@ -53,3 +53,6 @@ func OwnsConsole() bool { return false }
 
 // RestrictToAdmins is unsupported off Windows.
 func RestrictToAdmins(dir string) error { return ErrUnsupported }
+
+// UninstallLocation finds nothing off Windows.
+func UninstallLocation(machine bool, keyName string) string { return "" }

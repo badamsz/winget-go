@@ -27,7 +27,7 @@ var goOnlyFlags = []string{"--github", "--exclude", "--exclude-file", "--no-excl
 
 // goOnlyCommands only exist in winget-go and always run on the portable
 // backend.
-var goOnlyCommands = []string{"lookup"}
+var goOnlyCommands = []string{"lookup", "self-update"}
 
 // Commands that honour exclusion lists run on the portable backend in
 // auto mode when exclusions are configured, because native winget knows

@@ -43,7 +43,7 @@ flowchart TD
 * Native winget discovery ([`platform.FindNativeWinget`](../internal/platform/platform_windows.go)) checks `PATH`, the App Execution Alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`, then, **only when running as `SYSTEM`**, `%ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_*`. Any other account gets "Access is denied" executing from there. That includes an elevated admin for whom App Installer was never registered: such an account has no alias and uses the portable backend. If native winget is found but fails to start, `main` warns (naming the path and the OS reason, and suggesting `WINGET_GO_BACKEND=portable`) and falls back to the portable backend. It never returns its own executable, so it is safe to install winget-go as `winget.exe`.
 * Env files (§8) are loaded **before** the decision, because they may set `WINGET_GO_BACKEND` or exclusions.
 * Native winget has no exclusion support. When exclusions are configured, commands that honour them run on the portable backend in auto mode. An explicit `--backend native` gets a warning that the exclusions are ignored.
-* `lookup` exists only in winget-go (`goOnlyCommands`), so it always runs on the portable backend.
+* `lookup` and `self-update` exist only in winget-go (`goOnlyCommands`), so they always run on the portable backend.
 * Native winget treats `*` in a query literally, so an `uninstall`/`remove`/`rm` or `upgrade`/`update` whose positional query or flag value contains `*`, `?` or `[` runs on the portable backend in auto mode. An explicit `--backend native` gets a warning.
 * `WINGET_GO_DEBUG=1` prints the decision; `winget-go --info` (portable backend) shows it too.
 
@@ -60,7 +60,8 @@ flowchart TD
 | `internal/manifest` | Merged-manifest model, root-to-installer default merging, localization overlay. |
 | `internal/installer` | Installer selection, default switches per technology, argument building, exit codes, execution, portable/zip installs, uninstall command parsing. |
 | `internal/installed` | winget-go install records (`installed.json`), ARP snapshots/diffs, correlation of installed apps to packages. |
-| `internal/github` | GitHub Releases lookup, asset matching, digest-based hashes, response cache. |
+| `internal/github` | GitHub Releases lookup (latest, with a cache age, or by tag), asset matching, digest-based hashes, response cache. |
+| `internal/selfupdate` | `self-update`: find winget-go's own release, pick and verify the asset, extract and test-run the binary (§7b). |
 | `internal/platform` | OS boundary: process launch + UAC elevation (`ShellExecuteExW runas`), ARP registry enumeration, MSIX enumeration/removal (Windows PowerShell `Get-AppxPackage` / `Remove-AppxPackage`, manifest display names via `SHLoadIndirectString`), user and system `PATH` edits, Apps & Features entries, admin-only folder ACLs, delete-on-reboot, native winget discovery, HKLM string reads (`MachineRegistryStrings`, `MachineRegistryString`). Off Windows, these are stubs. |
 | `internal/httpx` | Shared HTTP client, User-Agent, streaming download with progress and SHA-256. |
 | `internal/config` | On-disk locations, `sources.json`, environment settings, `winget-go.env` discovery/parsing, version string. |
@@ -68,7 +69,7 @@ flowchart TD
 | `internal/exclude` | Exclusion lists: pattern parsing (globs on Id, `name:` globs on display name), loading from env/env files/flags/list files and Winget-AutoUpdate's list (`wau.go`), matching. |
 | `internal/version` | winget-compatible version comparison and version-line prefixes (`Prefix`). |
 
-Dependency direction: `setup → {config, exclude, platform}`; `cli → engine → {source, installer, installed, github, exclude} → {manifest, platform, httpx, config, version, mszyml}`. `platform` imports nothing internal, which keeps the OS-specific surface small.
+Dependency direction: `setup → {config, exclude, platform}`; `cli → {selfupdate, setup}`, `selfupdate → {github, httpx, config, version}`; `cli → engine → {source, installer, installed, github, exclude} → {manifest, platform, httpx, config, version, mszyml}`. `platform` imports nothing internal, which keeps the OS-specific surface small.
 
 ## 4. The winget community source (format v2)
 
@@ -208,6 +209,20 @@ Enabled with `--github` on `install`, `upgrade`, `download`, `show`, `list` and 
 
 Output: `{"results": [{"key", "matches": [{"source", "id", "name", "version", "matchedBy", "publisher", "publisherUrl", "homepage", "releaseNotesUrl", "githubRepository", "githubTagPrefix"}]}]}` (empty fields omitted).
 
+## 7b. Updating winget-go itself (`self-update`)
+
+`winget-go self-update [--check] [--version TAG] [--force]` updates winget-go from the releases of `badamsz/winget-go` (`selfupdate.Owner`/`Repo`).
+
+1. **Release**: `github.LatestWithin(…, 0)` makes a fresh conditional request, rather than trusting the hour-old cache used for packages, or `github.ByTag` for `--version` (a `v` is prepended if missing).
+2. **Version gate** (`version.Compare` against `config.Version`):
+   * The same version is "up to date".
+   * A newer running version is reported, and with `--version` it is an error without `--force`, since that would be a downgrade.
+   * Development builds (`-dev`, or `0.0.0-<sha>` from CI, `IsDevBuild`) are never replaced without `--force`.
+   * `--check` stops here and only reports.
+3. **Asset** (names from `release.yml`): on Windows, `winget-go-setup-<tag>-windows-<arch>.exe`, which is the bare binary. Elsewhere, `winget-go-<tag>-<os>-<arch>.tar.gz`. A release without this platform's asset or without `SHA256SUMS` is refused.
+4. **Verification**: the download must match its `SHA256SUMS` line, and GitHub's asset `digest` too when present (the two must also agree). The binary is extracted from the tarball or, on Windows, renamed to `winget-go.exe` so it does not start as the installer. Then `<binary> --backend portable --version` must print the release's version, which catches a truncated download or a wrong architecture. Work happens in `CacheDir()/self-update-*`, which is removed afterwards.
+5. **Apply** (`setup.Update`, with the running executable's path, symlinks resolved): in a folder made by the installer (it holds `winget-go-setup.exe`), `winget-go.exe` is replaced and the uninstaller and any `winget.exe` alias are hard-linked to it again. If an Apps & Features entry (`platform.UninstallLocation`) owns the folder, its version and size are rewritten, and an entry in HKLM requires elevation before anything changes. Anywhere else, the executable alone is replaced. `installFile` copies first, then renames over the target; when Windows refuses that for a running executable, `removeFile` moves the old one out of the way (§9). Settings files are never touched. A permission error suggests an elevated prompt or `sudo`.
+
 ## 8. Settings files and exclusion lists
 
 ### `winget-go.env`
@@ -250,6 +265,7 @@ For the auto and directory forms, the first source that exists wins, as in WAU's
 | All winget commands | native passthrough | – | – |
 | search / show / hash / source | ✓ | ✓ | ✓ |
 | lookup (winget-go only) | ✓ | ✓ | ✓ |
+| self-update (winget-go only) | ✓ | ✓ | ✓ (tarball releases: linux/darwin amd64/arm64) |
 | download | ✓ | ✓ | ✓ (assumes x64 target unless `-a`) |
 | install / upgrade / uninstall / import | ✓ | ✓ | ✗ (`ErrUnsupported`) |
 | list / export | ✓ | ✓ (ARP + records) | records only (empty) |
@@ -293,6 +309,7 @@ There is no MSI. The installer is winget-go itself: `main` hands off to `setup.M
 * Archive extraction rejects paths that escape the target directory.
 * Package ids and cache file names are sanitized before use in paths.
 * Native passthrough excludes winget-go's own executable to prevent recursion. It also skips a `winget.exe` next to it or hard-linked to it (the installer's alias).
+* `self-update` installs only a binary whose SHA-256 matches the release's `SHA256SUMS` (and GitHub's asset digest when present) and which runs and reports the release's version. Both hashes come from the same GitHub release, so they protect against corrupted or substituted downloads, not against a compromised repository: there is no separate code signature.
 * Env files can only set winget-go's own settings and GitHub tokens, and no setting turns off hash verification. `--ignore-security-hash` is a flag only.
 * A machine-scope install sets an admin-only ACL on the install folder (which is on the system `PATH`) and on `%ProgramData%\winget-go`: SYSTEM and Administrators get full control, Users read and execute, and the folder no longer inherits from its parent (`platform.RestrictToAdmins`). Otherwise a standard user could replace the binary that admins and SYSTEM run, or plant machine-wide settings. `%ProgramData%` lets users create folders, and a custom `--dir` under `C:\` inherits a "Users may modify" permission.
 
@@ -307,7 +324,7 @@ There is no MSI. The installer is winget-go itself: `main` hands off to `setup.M
 ## 13. Build, test, CI and dependency updates
 
 * `go test ./...` runs offline. `internal/source` serves a synthetic v2 source (SQLite index in an MSIX, MSZIP version data, manifest) from `httptest`, and `internal/github` mocks the API.
-* **CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): gofmt, `go vet` for the host and for `GOOS=windows`, and `go test -race` on Ubuntu, Windows and macOS. A `setup-smoke` job on Windows builds the installer and runs it for real. In user scope it checks the files, the sibling env file, the user `PATH`, that the installed settings take effect through the `winget.exe` alias, and that the Apps & Features `QuietUninstallString` removes everything but the settings. In machine scope it checks the admin-only ACL and the system `PATH`. It then cross-compiles windows/{amd64,arm64,386}, linux/{amd64,arm64} and darwin/{amd64,arm64} and uploads the binaries as artifacts.
+* **CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): gofmt, `go vet` for the host and for `GOOS=windows`, and `go test -race` on Ubuntu, Windows and macOS. A `setup-smoke` job on Windows builds the installer and runs it for real. In user scope it checks the files, the sibling env file, the user `PATH`, that the installed settings take effect through the `winget.exe` alias, that `self-update --version v1.1.0 --force` through the alias replaces the running binary and relinks the alias and uninstaller and updates the Apps & Features version (online, with the workflow token), and that the Apps & Features `QuietUninstallString` removes everything but the settings. In machine scope it checks the admin-only ACL and the system `PATH`. It then cross-compiles windows/{amd64,arm64,386}, linux/{amd64,arm64} and darwin/{amd64,arm64} and uploads the binaries as artifacts.
 * **Release** ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a `v*` tag builds every target with `-X winget-go/internal/config.Version=<tag>`, packages zips/tarballs (binary, README, CHANGELOG, LICENSE, `winget-go.env.example`) plus `winget-go-setup-<tag>-windows-<arch>.exe` installers (the same binary, renamed) with `SHA256SUMS`, and creates a GitHub release. The notes are the tag's `## [x.y.z]` section of [`CHANGELOG.md`](../CHANGELOG.md); the job fails if that section is missing, so add the section before tagging.
 * `internal/exclude` tests that the shipped `winget-go.env.example` parses and that its patterns are valid.
 * **Renovate** ([`renovate.json`](../renovate.json)): weekly grouped PRs for Go modules (with `go mod tidy`), the Go toolchain directive and GitHub Actions (pinned to digests). Vulnerability alerts are raised immediately. The Renovate GitHub App must be installed on the repository.

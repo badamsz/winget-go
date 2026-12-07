@@ -319,6 +319,19 @@ func WriteUninstallEntry(machine bool, keyName string, e UninstallEntry) error {
 	return nil
 }
 
+// UninstallLocation returns the InstallLocation of an Apps & Features
+// entry written by WriteUninstallEntry, or "".
+func UninstallLocation(machine bool, keyName string) string {
+	root, view := uninstallRoot(machine)
+	k, err := registry.OpenKey(root, uninstallKey+`\`+keyName, registry.QUERY_VALUE|view)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	s, _, _ := k.GetStringValue("InstallLocation")
+	return s
+}
+
 // DeleteUninstallEntry removes an Apps & Features entry; a missing entry
 // is not an error.
 func DeleteUninstallEntry(machine bool, keyName string) error {

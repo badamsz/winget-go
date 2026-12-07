@@ -7,6 +7,15 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- `self-update`: update winget-go from its GitHub releases (`--check` to
+  only look, `--version` for a specific release). Downloads are checked
+  against the release's `SHA256SUMS` and GitHub's digest, and the new
+  binary must start and report the right version before it replaces the
+  running copy. Installs made with `winget-go-setup` keep their alias,
+  uninstaller and Apps & Features version in step.
+
 ## [1.1.0] - 2026-12-06
 
 This release adds a Windows installer, support for Winget-AutoUpdate's

@@ -81,6 +81,16 @@ winget-go lookup --input apps.json --details      # [{"key": "...", "name": "...
 
 Versions in the output are the Windows package versions. `lookup` is a winget-go command, so it always uses the Go implementation.
 
+### Updating winget-go
+
+```sh
+winget-go self-update --check        # is there a newer release?
+winget-go self-update                # install it
+winget-go self-update --version v1.1.0 --force   # reinstall or downgrade to a release
+```
+
+`self-update` downloads the release for your system from GitHub, checks it against the release's checksums and that it starts, and then replaces the running copy. If you installed with `winget-go-setup`, the `winget.exe` alias, the uninstaller and the version in Apps & Features are updated too, and your settings are kept. A machine-wide install needs an elevated prompt. A copy in a system folder on macOS or Linux needs `sudo`. Development builds are only replaced with `--force`.
+
 ### GitHub releases
 
 ```sh
