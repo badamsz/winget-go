@@ -7,6 +7,38 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-13
+
+This release fixes a bug that could make `list` and `upgrade` match
+installed apps to the wrong package. Update with `winget-go self-update`.
+
+### Fixed
+
+- **Apps credited to the wrong package after an install or upgrade.**
+  winget-go recorded every Apps & Features entry that changed while an
+  installer ran. Any other software updating at the same moment was also
+  recorded under the package being installed: a self-updating browser or
+  launcher, or Windows Update servicing a .NET runtime. As a result:
+  - `list` showed those apps under the wrong Id, for example Epic Games
+    Launcher as `Microsoft.VisualStudioCode`.
+  - `upgrade` could run the wrong installer over them.
+  - Exclusions on their real Id no longer applied.
+
+  Now an entry is recorded only if one of these is true:
+  - it already belonged to the package;
+  - its key is a product code that the manifest declares;
+  - its name matches the package name or an Apps & Features name that the
+    manifest declares.
+
+### Notes
+
+- Records written by earlier versions are not corrected automatically. If
+  `winget-go list` shows an app under an Id that clearly isn't it, open
+  `%LOCALAPPDATA%\winget-go\installed.json`, find the package with the wrong
+  Id, and remove that app's key from the package's `arpKeys`. The key is
+  usually the app's `{GUID}`. The app is then matched by product code and
+  name again.
+
 ## [1.2.0] - 2026-12-07
 
 winget-go can now update itself. From this release on, `winget-go
@@ -146,7 +178,8 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
-[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/badamsz/winget-go/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/badamsz/winget-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/badamsz/winget-go/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/badamsz/winget-go/releases/tag/v1.0.0
