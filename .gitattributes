@@ -1,0 +1,7 @@
+# Check out text files with LF on every OS, so gofmt -l stays clean on
+# Windows regardless of core.autocrlf.
+* text=auto eol=lf
+
+# Keep test fixtures byte-for-byte: real manifests can use CRLF, and
+# this fixture covers parsing them.
+internal/manifest/testdata/** -text

@@ -348,10 +348,24 @@ func (e *Engine) install(ctx context.Context, r *Request, visiting map[string]bo
 	if t := strings.ToLower(p.Installer.InstallerType); t == "zip" && p.Installer.NestedInstallerType != "" {
 		rec.InstallerType = "zip/" + strings.ToLower(p.Installer.NestedInstallerType)
 	}
-	if old := st.Get(r.Package.ID); !migrating && old != nil && len(old.ARPKeys) > 0 && res.InstallLocation == "" {
+	old := st.Get(r.Package.ID)
+	if !migrating && old != nil && len(old.ARPKeys) > 0 && res.InstallLocation == "" {
 		rec.ARPKeys = old.ARPKeys
 	}
-	if diff := installed.Diff(before, installed.Snapshot()); len(diff) > 0 {
+	expect := installed.Expect{
+		Names:        []string{p.Manifest.Name()},
+		Publishers:   []string{p.Manifest.Publisher},
+		ProductCodes: []string{p.Installer.ProductCode},
+	}
+	for _, a := range p.Installer.AppsAndFeaturesEntries {
+		expect.Names = append(expect.Names, a.DisplayName)
+		expect.Publishers = append(expect.Publishers, a.Publisher)
+		expect.ProductCodes = append(expect.ProductCodes, a.ProductCode)
+	}
+	if !migrating && old != nil {
+		expect.PriorKeys = old.ARPKeys
+	}
+	if diff := installed.Attribute(installed.Diff(before, installed.Snapshot()), expect); len(diff) > 0 {
 		rec.ARPKeys = nil
 		for _, d := range diff {
 			rec.ARPKeys = append(rec.ARPKeys, d.Key)
