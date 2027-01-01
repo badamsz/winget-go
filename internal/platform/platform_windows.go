@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -432,18 +433,33 @@ func powershell(ctx context.Context, script string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		msg := DecodeCLIXML(stderr.String())
-		if msg == "" {
-			msg = err.Error()
+		if msg := DecodeCLIXML(stderr.String()); msg != "" {
+			err = errors.New(msg)
 		}
-		return stdout.Bytes(), errors.New(msg)
+		return stdout.Bytes(), err
 	}
 	return stdout.Bytes(), nil
 }
 
+// MSIXSupported reports whether this system can install MSIX/AppX
+// packages. Windows-compatible systems such as LiberNT, and stripped-down
+// Windows images, have no Appx PowerShell module (or no PowerShell). If
+// the check itself fails, support is assumed, so that the actual
+// operation reports the error. The result is cached.
+var MSIXSupported = sync.OnceValue(func() bool {
+	out, err := powershell(context.Background(), `$ProgressPreference = 'SilentlyContinue'
+[bool](Get-Command Add-AppxPackage -ErrorAction SilentlyContinue)`)
+	if err != nil {
+		return !errors.Is(err, exec.ErrNotFound)
+	}
+	return !strings.EqualFold(strings.TrimSpace(string(out)), "false")
+})
+
+// appxListScript prints nothing when the Appx module does not exist.
 const appxListScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+if (-not (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) { exit 0 }
 $p = @(Get-AppxPackage | Where-Object { -not $_.IsResourcePackage -and -not $_.IsBundle } | ForEach-Object {
   [pscustomobject]@{
     Name = $_.Name; FullName = $_.PackageFullName; FamilyName = $_.PackageFamilyName
@@ -456,9 +472,14 @@ ConvertTo-Json -InputObject $p -Compress -Depth 2`
 
 // ReadMSIX lists the MSIX/AppX packages registered for the current user
 // (main and framework packages; resource packages and bundles are left
-// out, as in winget) with display names resolved from their manifests.
+// out, as in winget) with display names resolved from their manifests. A
+// system without AppX support (see MSIXSupported) has no such packages;
+// that is not an error.
 func ReadMSIX(ctx context.Context) ([]MSIXPackage, error) {
 	out, err := powershell(ctx, appxListScript)
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, nil // no PowerShell, hence no Appx module
+	}
 	if err != nil {
 		return nil, fmt.Errorf("Get-AppxPackage: %w", err)
 	}

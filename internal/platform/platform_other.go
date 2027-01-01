@@ -24,6 +24,10 @@ func FindNativeWinget() string { return "" }
 // ReadMSIX returns no packages off Windows.
 func ReadMSIX(ctx context.Context) ([]MSIXPackage, error) { return nil, nil }
 
+// MSIXSupported is always true off Windows, where the target is assumed
+// to be a regular Windows system.
+func MSIXSupported() bool { return true }
+
 // RemoveMSIX is unsupported off Windows.
 func RemoveMSIX(ctx context.Context, fullName string) error { return ErrUnsupported }
 

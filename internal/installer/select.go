@@ -24,6 +24,10 @@ type SelectOptions struct {
 	// only installers of a compatible technology are considered, because
 	// e.g. an MSIX does not replace an MSI install; it lands beside it.
 	InstalledType string
+	// MSIXSupported reports whether MSIX/AppX packages can be installed on
+	// this system (nil = yes). It is only called for an otherwise
+	// applicable MSIX installer, because the check starts PowerShell.
+	MSIXSupported func() bool
 }
 
 // TechFamily groups installer types that upgrade each other in place:
@@ -144,6 +148,10 @@ func Select(m *manifest.Manifest, o SelectOptions) (*manifest.Installer, error) 
 		}
 		if o.Locale != "" && in.InstallerLocale != "" && lang(in.InstallerLocale) != lang(o.Locale) {
 			reject(in, "locale "+in.InstallerLocale)
+			continue
+		}
+		if TechFamily(effectiveType(in)) == "msix" && o.MSIXSupported != nil && !o.MSIXSupported() {
+			reject(in, "AppX/MSIX packages are not supported on this system")
 			continue
 		}
 		if installedFamily != "" {

@@ -157,12 +157,9 @@ func (e *Engine) IsExcluded(id, name string) (string, bool) {
 	return e.Exclusions.Match(id, name)
 }
 
-// Upgrades lists installed items with newer versions available.
-func (e *Engine) Upgrades(ctx context.Context, includeUnknown bool) ([]Upgrade, error) {
-	items, err := e.Installed()
-	if err != nil {
-		return nil, err
-	}
+// Upgrades returns those of the installed items (see Installed) that have
+// a newer version available.
+func (e *Engine) Upgrades(ctx context.Context, items []*installed.Item, includeUnknown bool) []Upgrade {
 	var out []Upgrade
 	for _, it := range items {
 		// MSIX versions often differ from the manifest's PackageVersion
@@ -190,7 +187,7 @@ func (e *Engine) Upgrades(ctx context.Context, includeUnknown bool) ([]Upgrade, 
 			out = append(out, Upgrade{Item: it, Available: avail, ViaGitHub: viaGH, ExcludedBy: excludedBy})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // ExportFile is winget's import/export JSON format.

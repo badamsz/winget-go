@@ -177,10 +177,11 @@ Quote the pattern so your shell doesn't expand it.`,
 			if e.Exclusions, err = ex.load(o.Stderr); err != nil {
 				return err
 			}
-			ups, err := e.Upgrades(ctx, includeUnknown)
+			installedItems, err := e.Installed()
 			if err != nil {
 				return err
 			}
+			ups := e.Upgrades(ctx, installedItems, includeUnknown)
 			allowed, excluded := splitExcluded(ups)
 			if f.empty(args) && !all {
 				if len(allowed) > 0 {

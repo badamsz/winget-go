@@ -187,3 +187,37 @@ func TestSelectRejectionReasons(t *testing.T) {
 		t.Fatalf("expected per-installer reasons, got %v", err)
 	}
 }
+
+func TestSelectWithoutMSIXSupport(t *testing.T) {
+	m, _ := manifest.Parse([]byte(pwsh77))
+	unsupported := func() bool { return false }
+	// Also when upgrading an MSI: suggesting --migrate or --installer-type
+	// msix would be wrong, because neither can work here.
+	for _, o := range []SelectOptions{
+		{Architecture: "x64"},
+		{Architecture: "x64", InstalledType: "msi"},
+		{Architecture: "x64", InstallerType: "msix"},
+	} {
+		o.MSIXSupported = unsupported
+		_, err := Select(m, o)
+		var tm *TechMismatchError
+		if err == nil || errors.As(err, &tm) || !strings.Contains(err.Error(), "x64/msix (AppX/MSIX packages are not supported on this system)") {
+			t.Errorf("%+v: got %v", o.InstalledType, err)
+		}
+	}
+
+	// Another installer type is used when the manifest has one.
+	m.Installers = append(m.Installers, manifest.Installer{Architecture: "x86", InstallerType: "wix", InstallerUrl: "https://example.invalid/a.msi"})
+	in, err := Select(m, SelectOptions{MSIXSupported: unsupported})
+	if err != nil || in.InstallerType != "wix" {
+		t.Fatalf("got %v %v", in, err)
+	}
+
+	// The check is costly, so it must not run without an MSIX candidate.
+	if _, err := Select(load7zip(t), SelectOptions{Architecture: "x64", MSIXSupported: func() bool {
+		t.Error("MSIXSupported called for a manifest without MSIX installers")
+		return false
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}

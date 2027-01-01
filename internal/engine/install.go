@@ -262,6 +262,9 @@ func (e *Engine) install(ctx context.Context, r *Request, visiting map[string]bo
 	}
 	visiting[id] = true
 
+	// Checked while planning, so that nothing is downloaded (or, with
+	// Migrate, uninstalled) for an MSIX that cannot be installed.
+	r.Select.MSIXSupported = platform.MSIXSupported
 	p, err := e.Plan(ctx, r)
 	if err != nil {
 		return err

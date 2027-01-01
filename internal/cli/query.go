@@ -240,11 +240,11 @@ func listCmd(o Options) *cobra.Command {
 			}
 			// Always compute availability so the Available column is filled.
 			avail := map[string]string{}
-			ups, err := e.Upgrades(cmd.Context(), includeUnknown)
+			items, err := e.Installed()
 			if err != nil {
 				return err
 			}
-			for _, u := range ups {
+			for _, u := range e.Upgrades(cmd.Context(), items, includeUnknown) {
 				a := u.Available
 				if u.Excluded() {
 					if upgradeAvailable {
@@ -253,10 +253,6 @@ func listCmd(o Options) *cobra.Command {
 					a += " (excluded)"
 				}
 				avail[u.Item.ID()+"|"+u.Item.Version] = a
-			}
-			items, err := e.Installed()
-			if err != nil {
-				return err
 			}
 			term := strings.ToLower(firstNonEmpty(strings.Join(args, " "), q.id, q.name, q.moniker))
 			t := table{headers: []string{"Name", "Id", "Version", "Available", "Source"}}

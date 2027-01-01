@@ -7,6 +7,18 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Systems without AppX/MSIX support, such as LiberNT.**
+  - `list` and other commands no longer print a `Get-AppxPackage` error when
+    that cmdlet does not exist.
+  - `install` and `upgrade` skip MSIX installers there and use another
+    installer type if the package has one. If not, they stop before
+    downloading anything. `upgrade --migrate` no longer uninstalls a working
+    MSI copy to replace it with an MSIX that cannot be installed.
+- `list` reads the installed apps once instead of twice, so it is faster and
+  no longer repeats warnings.
+
 ## [1.2.1] - 2026-12-13
 
 This release fixes a bug that could make `list` and `upgrade` match

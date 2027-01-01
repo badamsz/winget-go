@@ -88,6 +88,13 @@ Installers:
 	if err != nil || in.InstallerType != "msix" || from != "msi" {
 		t.Fatalf("migrate: %v %q %v", in, from, err)
 	}
+	// Without AppX support --migrate must fail here, before the working
+	// MSI copy is uninstalled.
+	noMSIX := sel
+	noMSIX.MSIXSupported = func() bool { return false }
+	if in, _, err := selectForUpgrade(m, noMSIX, true); err == nil || !strings.Contains(err.Error(), "not supported on this system") {
+		t.Fatalf("migrate without AppX support: %v %v", in, err)
+	}
 	// Same technology available: no migration even with --migrate.
 	sel.InstalledType = "msix"
 	if _, from, err := selectForUpgrade(m, sel, true); err != nil || from != "" {
