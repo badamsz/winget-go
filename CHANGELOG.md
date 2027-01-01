@@ -7,6 +7,8 @@ section for each tag as its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.2] - 2027-01-01
+
 ### Fixed
 
 - **Systems without AppX/MSIX support, such as LiberNT.**
@@ -190,7 +192,8 @@ community repository.
 - Install and uninstall flows have had limited testing on real Windows
   machines. Please report problems.
 
-[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/badamsz/winget-go/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/badamsz/winget-go/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/badamsz/winget-go/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/badamsz/winget-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/badamsz/winget-go/compare/v1.0.0...v1.1.0
